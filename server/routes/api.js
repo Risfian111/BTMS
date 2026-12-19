@@ -1,0 +1,215 @@
+'use strict';
+
+/**
+ * REST API.
+ *
+ * Socket.IO menangani aliran realtime; REST menangani hal yang bersifat
+ * permintaan-jawaban: daftar sesi, unduh berkas, muat ulang kalibrasi.
+ * Memisahkan keduanya membuat pengujian dengan curl jauh lebih mudah
+ * saat menyiapkan demonstrasi.
+ */
+
+const express = require('express');
+const configLoader = require('../../config');
+const path = require('path');
+const fs = require('fs');
+const log = require('../util/logger');
+const { readSessionSeries } = require('../session/series');
+const { XLSX_MIME, setDownloadHeaders } = require('../export/xlsx');
+const { ExportError, prepareSessionExport, writeSessionWorkbook } = require('../export/session-export');
+const { exportFileName, writeDatabaseXlsx, writeDatabaseCsv } = require('../export/database-export');
+
+/** Respons streaming: tandai bila klien menutup koneksi sebelum selesai. */
+function abortFlag(res) {
+  let aborted = false;
+  res.on('close', () => { if (!res.writableFinished) aborted = true; });
+  return () => aborted;
+}
+
+/** Kesalahan setelah header terkirim tidak bisa diubah jadi JSON: putus koneksinya. */
+function failStream(res, scope, err) {
+  log.error('export', `${scope}: ${err.message}`);
+  if (!res.headersSent) res.status(500).json({ ok: false, error: `Ekspor gagal: ${err.message}` });
+  else res.destroy(err);
+}
+
+function createApiRouter(ctx) {
+  const router = express.Router();
+
+  router.get('/health', (req, res) => {
+    res.json({
+      ok: true,
+      server: ctx.config.meta.serverVersion,
+      uptimeSec: Math.round(process.uptime()),
+      source: ctx.source,
+      link: ctx.getLinkStatus(),
+      database: ctx.database.getStats(),
+      session: ctx.sessions.getState()
+    });
+  });
+
+  router.get('/config', (req, res) => {
+    res.json({
+      battery: ctx.config.battery,
+      thresholds: ctx.config.thresholds,
+      validation: ctx.config.validation,
+      testPlan: ctx.config.testPlan,
+      derived: ctx.config.derived,
+      calibration: ctx.config.calibration
+    });
+  });
+
+  // Memuat ulang kalibrasi tanpa restart penuh. Berguna saat penyetelan
+  // offset berulang di tahap validasi sensor.
+  router.post('/config/reload-calibration', (req, res) => {
+    if (ctx.sessions.getState().active) {
+      return res.status(409).json({
+        ok: false,
+        error: 'Tidak boleh mengubah kalibrasi saat sesi berjalan. ' +
+               'Data akan menjadi tidak konsisten di tengah file.'
+      });
+    }
+    try {
+      const fresh = configLoader.reload();
+      ctx.applyConfig(fresh);
+      log.info('api', 'kalibrasi dimuat ulang');
+      res.json({ ok: true, calibration: fresh.calibration });
+    } catch (err) {
+      res.status(400).json({ ok: false, error: err.message });
+    }
+  });
+
+  router.get('/sessions', (req, res) => {
+    res.json(ctx.sessions.listSessions());
+  });
+
+  // Deret waktu satu sesi (dari CSV log) untuk halaman Analisis.
+  router.get('/sessions/:id/series', (req, res) => {
+    const session = ctx.sessions.listSessions().find((s) => s.id === req.params.id);
+    if (!session?.files?.data) return res.status(404).json({ error: 'sesi tidak ditemukan' });
+    const file = path.resolve(process.cwd(), ctx.config.logging.logDir, path.basename(session.files.data));
+    if (!fs.existsSync(file)) return res.status(404).json({ error: 'berkas log tidak ada' });
+    try {
+      const series = readSessionSeries(file, { cellCount: ctx.config.derived.cellCount });
+      res.json({ id: session.id, metadata: session.metadata, simulated: session.simulated, startedAt: session.startedAt, ...series });
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // Workbook Excel satu sesi: Ringkasan, Data (semua baris), Event, Validasi.
+  router.get('/sessions/:id/export.xlsx', async (req, res) => {
+    let prepared;
+    try {
+      prepared = prepareSessionExport(ctx, req.params.id);
+    } catch (err) {
+      if (err instanceof ExportError) return res.status(err.status).json({ ok: false, error: err.message });
+      return failStream(res, `sesi ${req.params.id}`, err);
+    }
+    setDownloadHeaders(res, prepared.fileName, XLSX_MIME, prepared.data.values.length);
+    try {
+      await writeSessionWorkbook(res, prepared);
+    } catch (err) {
+      failStream(res, `sesi ${req.params.id}`, err);
+    }
+  });
+
+  router.get('/sessions/current', (req, res) => {
+    res.json(ctx.sessions.getState());
+  });
+
+  router.get('/database/telemetry', (req, res) => {
+    const requestedLimit = Number.parseInt(req.query.limit, 10);
+    const limit = Number.isInteger(requestedLimit)
+      ? Math.max(1, Math.min(requestedLimit, 1000)) : 100;
+    res.json(ctx.database.listTelemetry(limit, req.query.session_id || null));
+  });
+
+  router.get('/database/overview', (req, res) => {
+    res.json(ctx.database.getOverview());
+  });
+
+  router.get('/database/rows', (req, res) => {
+    const limit = Math.max(1, Math.min(Number.parseInt(req.query.limit, 10) || 25, 200));
+    const offset = Math.max(0, Number.parseInt(req.query.offset, 10) || 0);
+    res.json(ctx.database.queryTelemetry({
+      limit, offset,
+      deviceId: req.query.device || null,
+      sessionId: req.query.session || null,
+      from: req.query.from || null,
+      to: req.query.to || null
+    }));
+  });
+
+  // Ekspor seluruh sampel sesuai filter tabel Database: format=xlsx|csv.
+  router.get('/database/export', async (req, res) => {
+    const format = req.query.format || 'xlsx';
+    if (!['xlsx', 'csv'].includes(format)) {
+      return res.status(400).json({ ok: false, error: 'format harus xlsx atau csv' });
+    }
+    const filter = {
+      deviceId: req.query.device || null,
+      sessionId: req.query.session || null,
+      from: req.query.from || null,
+      to: req.query.to || null
+    };
+    for (const key of ['from', 'to']) {
+      if (filter[key] && Number.isNaN(Date.parse(filter[key]))) {
+        return res.status(400).json({ ok: false, error: `nilai '${key}' bukan tanggal yang valid` });
+      }
+    }
+    let info;
+    try {
+      info = ctx.database.exportInfo(filter);
+    } catch (err) {
+      return failStream(res, 'database', err);
+    }
+    if (!info.count) {
+      return res.status(404).json({ ok: false, code: 'EMPTY', error: 'Tidak ada sampel yang cocok dengan filter.' });
+    }
+    const job = { database: ctx.database, filter, info, cellCount: ctx.config.derived.cellCount, isAborted: abortFlag(res) };
+    setDownloadHeaders(res, exportFileName(filter, info, format),
+      format === 'xlsx' ? XLSX_MIME : 'text/csv; charset=utf-16le', info.count);
+    try {
+      if (format === 'xlsx') await writeDatabaseXlsx(res, job);
+      else await writeDatabaseCsv(res, job);
+    } catch (err) {
+      failStream(res, 'database', err);
+    }
+  });
+
+  router.get('/database/history', (req, res) => {
+    const rangeSec = Math.max(0, Number.parseInt(req.query.range, 10) || 0);
+    res.json(ctx.database.telemetryHistory({ deviceId: req.query.device || null, rangeSec }));
+  });
+
+  router.get('/database/sessions/:id', (req, res) => {
+    const session = ctx.database.getSession(req.params.id);
+    if (!session) return res.status(404).json({ error: 'sesi tidak ditemukan' });
+    res.json(session);
+  });
+
+  router.get('/events', (req, res) => {
+    res.json(ctx.protection.getEvents());
+  });
+
+  router.get('/chart/full', (req, res) => {
+    res.json(ctx.buffer.fullSnapshot());
+  });
+
+  router.get('/diagnostics', (req, res) => {
+    res.json({
+      link: ctx.getLinkStatus(),
+      source: ctx.source,
+      database: ctx.database.getStats(),
+      validator: ctx.validator.getStats(),
+      buffer: { samples: ctx.buffer.size(), capacity: ctx.config.chart.serverBufferSec },
+      memoryMB: Math.round(process.memoryUsage().rss / 1048576),
+      uptimeSec: Math.round(process.uptime())
+    });
+  });
+
+  return router;
+}
+
+module.exports = { createApiRouter };

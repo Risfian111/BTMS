@@ -1,0 +1,39 @@
+{
+  "_comment": [
+    "File ini sering diubah selama tahap validasi sensor.",
+    "Dipisahkan dari system.json agar penyetelan kalibrasi tidak berisiko",
+    "mengubah ambang proteksi secara tidak sengaja.",
+    "",
+    "PROSEDUR KALIBRASI TEGANGAN SIMPUL",
+    "  1. Pack dalam kondisi diam (tanpa beban), tunggu 10 menit.",
+    "  2. Ukur dengan multimeter: negatif pack ke terminal (+) sel n.",
+    "  3. Catat vnode[n] yang terbaca dashboard pada halaman Sesi.",
+    "  4. nodeOffsetV[n] = V_multimeter - V_dashboard.",
+    "  5. Restart server, verifikasi ulang.",
+    "",
+    "PROSEDUR KALIBRASI ARUS",
+    "  1. Alirkan arus konstan yang diketahui (mis. 8.8 A dari load tester).",
+    "  2. Bandingkan tiap kanal dengan clamp meter.",
+    "  3. currentOffsetA[n] = I_clamp - I_kanal_n.",
+    "  currentGain dipakai hanya bila error bersifat proporsional,",
+    "  bukan offset tetap."
+  ],
+
+  "nodeOffsetV": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+  "nodeGain":    [1.0, 1.0, 1.0, 1.0, 1.0, 1.0],
+
+  "currentOffsetA": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+  "currentGain":    [1.0, 1.0, 1.0, 1.0, 1.0, 1.0],
+
+  "temperatureOffsetC": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+
+  "uncertainty": {
+    "_comment": "Dipakai untuk menghitung ketidakpastian delta-V yang ditampilkan.",
+    "nodeVoltageV": 0.015,
+    "currentA": 0.05,
+    "temperatureC": 0.5
+  },
+
+  "calibratedAt": null,
+  "calibratedBy": null
+}

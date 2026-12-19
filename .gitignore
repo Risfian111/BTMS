@@ -1,0 +1,17 @@
+.env
+data/*.sqlite
+data/*.sqlite-shm
+data/*.sqlite-wal
+
+# Dependencies
+node_modules/
+
+# Database & runtime data
+data/*.sqlite*
+data/logs/
+*.log
+
+# Flutter build artifacts
+aplikasi/**/build/
+aplikasi/**/.dart_tool/
+aplikasi/**/flutter/ephemeral/

@@ -1,0 +1,98 @@
+[
+  {
+    "id": "S01",
+    "startedAt": "2026-10-23T12:59:00.851Z",
+    "stoppedAt": "2026-10-23T12:59:00.872Z",
+    "durationSec": 0,
+    "simulated": true,
+    "metadata": {
+      "cRate": "0.4C",
+      "currentSetpoint": 8.8,
+      "targetDurationMin": 150,
+      "cellSpacingMm": 18,
+      "workingFluid": "Metanol",
+      "repetition": 2,
+      "operator": "Cahyo",
+      "notes": "uji integrasi"
+    },
+    "files": {
+      "data": "S01_0.4C_18mm_MET_R2_20261023_1959.csv",
+      "events": "S01_0.4C_18mm_MET_R2_20261023_1959_events.csv",
+      "validation": null
+    },
+    "ah": 0.0464,
+    "eventCount": 0
+  },
+  {
+    "id": "S02",
+    "startedAt": "2026-10-23T13:04:28.135Z",
+    "stoppedAt": "2026-10-23T13:04:28.157Z",
+    "durationSec": 0,
+    "simulated": true,
+    "metadata": {
+      "cRate": "0.4C",
+      "currentSetpoint": 8.8,
+      "targetDurationMin": 150,
+      "cellSpacingMm": 18,
+      "workingFluid": "Metanol",
+      "repetition": 2,
+      "operator": "Cahyo",
+      "notes": "uji integrasi"
+    },
+    "files": {
+      "data": "S02_0.4C_18mm_MET_R2_20261023_2004.csv",
+      "events": "S02_0.4C_18mm_MET_R2_20261023_2004_events.csv",
+      "validation": null
+    },
+    "ah": 0.0465,
+    "eventCount": 0
+  },
+  {
+    "id": "S03",
+    "startedAt": "2026-12-19T05:22:04.001Z",
+    "stoppedAt": "2026-12-19T05:22:21.692Z",
+    "durationSec": 18,
+    "simulated": false,
+    "metadata": {
+      "cRate": "0.4C",
+      "currentSetpoint": 8.8,
+      "targetDurationMin": 150,
+      "cellSpacingMm": 16,
+      "workingFluid": "Metanol",
+      "repetition": 1,
+      "operator": null,
+      "notes": null
+    },
+    "files": {
+      "data": "S03_0.4C_16mm_MET_R1_20261219_1222.csv",
+      "events": "S03_0.4C_16mm_MET_R1_20261219_1222_events.csv",
+      "validation": null
+    },
+    "ah": 0,
+    "eventCount": 2
+  },
+  {
+    "id": "S04",
+    "startedAt": "2026-12-19T07:45:21.246Z",
+    "stoppedAt": "2026-12-19T07:48:44.060Z",
+    "durationSec": 203,
+    "simulated": false,
+    "metadata": {
+      "cRate": "0.6C",
+      "currentSetpoint": 13.2,
+      "targetDurationMin": 100,
+      "cellSpacingMm": 20,
+      "workingFluid": "Aseton",
+      "repetition": 1,
+      "operator": null,
+      "notes": null
+    },
+    "files": {
+      "data": "S04_0.6C_20mm_ASE_R1_20261219_1445.csv",
+      "events": "S04_0.6C_20mm_ASE_R1_20261219_1445_events.csv",
+      "validation": null
+    },
+    "ah": 0,
+    "eventCount": 6
+  }
+]
