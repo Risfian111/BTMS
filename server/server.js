@@ -11,12 +11,17 @@
  */
 
 const path = require('path');
+
+// Variabel dari .env (BTMS_AUTH_USER, BTMS_AUTH_PASS, MQTT_*, dll.).
+try { process.loadEnvFile(path.join(__dirname, '..', '.env')); } catch { /* .env opsional */ }
+
 const http = require('http');
 const express = require('express');
 const { Server } = require('socket.io');
 
 const configLoader = require('../config');
 const log = require('./util/logger');
+const { createAuth } = require('./util/auth');
 
 const { SerialLink } = require('./serial/port');
 const { SerialSimulator } = require('./serial/simulator');
@@ -84,7 +89,9 @@ const ctx = {
 };
 
 // -- HTTP ---------------------------------------------------------------------
+const auth = createAuth();
 const app = express();
+app.use(auth.middleware);
 app.use(express.json());
 app.use(express.static(path.join(__dirname, '..', 'public')));
 app.use('/api', createApiRouter(ctx));
@@ -96,7 +103,7 @@ app.use((err, req, res, next) => {
 });
 
 const server = http.createServer(app);
-const io = new Server(server, { cors: { origin: '*' } });
+const io = new Server(server, { cors: { origin: '*' }, allowRequest: auth.allowRequest });
 const hub = new RealtimeHub(io, ctx);
 
 // -- Pemrosesan frame ---------------------------------------------------------
