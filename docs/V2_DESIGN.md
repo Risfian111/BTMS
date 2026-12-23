@@ -344,6 +344,12 @@ Turunan disimpan: `equivalentOhm`, `equivalentBasis`, `dischargeMode:
   terhadap penghapusan, restart, dan data lama. ID tidak pernah dipakai ulang.
 - Nama file: `S01_WW2_19mm_NONE_R1_20261223_1600.csv`
   (`<id>_WW<n>_<spacing>mm_<fluid>_R<rep>_<YYYYMMDD>_<HHMM>.csv`, waktu lokal).
+- Nilai kolom: `test_sessions.status` ∈ `running | paused | completed |
+  interrupted | reprocessed`; `test_sessions.origin` ∈ `live | simulated |
+  imported`. Sesi hasil impor CSV/reprocess raw_frames: `status =
+  'reprocessed'` (ditampilkan "REPROCESSED DATA"), `origin = 'imported'`,
+  `import_id` terisi. Sesi V1 hasil migrasi: `status` `completed` (atau
+  `interrupted` bila `stopped_at` NULL), `origin` dari kolom `simulated`.
 - Status: `running` → `paused` ↔ `running` → `completed`; restart server saat
   `running` → dipulihkan otomatis (`autoResumeOnRestart`) dengan event
   `server_restart` dan durasi mati dicatat sebagai missing; atau
