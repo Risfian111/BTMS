@@ -1,0 +1,3 @@
+id,t_start,t_end,type,source,parameter,target,actual,unit,threshold,current_flowing,acknowledged,note
+EV_0001,2026-12-20T13:05:42.569Z,,ALARM,arduino,ot,sensor1,55.02,degC,45,0,0,"terdeteksi 3 sampel berturut-turut"
+EV_0002,2026-12-20T13:05:42.569Z,2026-12-20T13:05:43.578Z,BMS_TRIP,inferred,trip,pack,0,A,0.2,0,0,"disimpulkan dari arus jatuh ke nol saat beban diset, bukan dibaca dari BMS"

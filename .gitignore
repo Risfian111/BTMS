@@ -15,3 +15,23 @@ data/logs/
 aplikasi/**/build/
 aplikasi/**/.dart_tool/
 aplikasi/**/flutter/ephemeral/
+
+# --- BTMS V2: data runtime (tidak pernah di-commit) ---
+data/sim/
+data/backups/
+data/exports/
+data/imports/
+data/server-logs/
+data/validation/
+# file event baru; file event V1 yang sudah ter-track tetap ter-track
+data/events/
+
+# --- Firmware: kredensial lokal (salin dari secrets.example.h) ---
+**/secrets.h
+
+# --- Artefak uji & build ---
+coverage/
+tests/.tmp/
+matlab/output/
+arduino/**/build/
+esp32/**/build/
