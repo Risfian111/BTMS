@@ -89,10 +89,10 @@ Migrasi dijalankan pada **salinan** database penelitian. Database aslinya tidak 
 
 | Pemeriksaan | Hasil |
 |---|---|
-| Jumlah sampel, pembacaan sel, payload asli | 251,598, 1,509,588, dan 251,598 |
+| Jumlah sampel, pembacaan sel, payload asli | 253,619, 1,521,714, dan 253,619 |
 | Isi tabel lama sebelum dan sesudah | identik (SHA-256) |
 | Pemeriksaan integritas dan kunci asing | `ok`, 0 pelanggaran |
-| Waktu | 3.5–3.8 s |
+| Waktu | 2.4–3.8 s |
 
 ## 5. Firmware
 

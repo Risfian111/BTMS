@@ -55,17 +55,17 @@ Dashboard versi lama (`btms-dashboard`) memakai folder `data` sendiri. Menjalank
 
 ## 4. Hasil uji
 
-Migrasi diuji pada salinan database penelitian, bukan pada database aslinya:
+Migrasi diuji pada salinan database penelitian tanggal 26 Desember 2026, bukan pada database aslinya:
 
 | Pemeriksaan | Hasil |
 |---|---|
-| Sampel, pembacaan sel, payload asli | 251,598, 1,509,588, dan 251,598 baris |
-| Event, sesi, perangkat | 113, 6, dan 2 baris |
+| Sampel, pembacaan sel, payload asli | 253,619, 1,521,714, dan 253,619 baris |
+| Event, sesi, perangkat | 169, 6, dan 2 baris |
 | Isi tabel lama sebelum dan sesudah | identik (SHA-256) |
 | `integrity_check` dan kunci asing | `ok`, 0 pelanggaran |
-| Waktu migrasi | 3.5–3.8 s, atau 16 s saat disk sibuk |
-| Ukuran cadangan dan database baru | 177 MB dan 193 MB |
-| Dibuka kembali | 14 ms, tanpa cadangan kedua |
+| Waktu migrasi | 2.4–3.8 s, atau 16 s saat disk sibuk |
+| Ukuran cadangan dan database baru | 179 MB dan 195 MB |
+| Dibuka kembali | 10–14 ms, tanpa cadangan kedua |
 
 Pengujian otomatis mencakup migrasi dari versi 1 dan 2, pembukaan ulang tanpa migrasi kedua, serta penolakan skema yang lebih baru.
 
