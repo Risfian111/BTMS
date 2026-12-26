@@ -30,7 +30,7 @@ Dokumen ini memuat hal yang belum terbukti, belum tersedia, atau berada di luar 
 1. **Kemiringan kalibrasi berbeda antarsensor**, dari −39.1 mV/°C pada TT04 sampai −53.6 mV/°C pada TT02. NTC 10K B3950 dengan pembagi 10 kΩ seharusnya sekitar −56 mV/°C. Data istirahat menunjukkan arah yang sama. Rinciannya ada pada [CALIBRATION_PROCEDURE.md](CALIBRATION_PROCEDURE.md).
 2. **Kalibrasi hanya mencakup 19.5–29 °C.** Suhu di atasnya adalah ekstrapolasi. Alarm 45 °C dapat muncul terlalu awal atau terlambat, bergantung pada sensornya.
 3. **Selisih suhu antarsel belum dapat dipakai** untuk menilai LHP atau jarak sel sampai keenam NTC dikalibrasi bersama.
-4. **TT01, TT03, dan TT04 pernah terganggu** pada data Desember 2026. Penyebab di kabel atau konektor belum dipastikan.
+4. **TT01 dan TT04 masih terganggu** pada rekaman terakhir, 26 Desember 2026 pukul 12:35. TT03 pernah turun sesaat pada 25 Desember. Penyebab di kabel atau konektor belum dipastikan.
 5. **Tidak ada sensor suhu ruang, suhu LHP, laju aliran, atau tekanan.** Kinerja LHP tidak dapat dihitung dari data ini saja.
 
 ## 4. Baterai dan perhitungan

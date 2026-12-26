@@ -150,6 +150,7 @@ Rekaman pengujian mendukung dugaan ini. Tegangan sensor dihitung balik dari temp
 | S05, 60 detik pertama | rentang TT02–TT06 | 5.5 °C | 1.8 °C |
 | 25 Desember 16:40, baterai diam | rentang TT02, TT03, TT05, TT06 | 4.7 °C | 2.1 °C |
 | 25 Desember 20:10, baterai diam | rentang TT02, TT03, TT05, TT06 | 6.5 °C | 2.2 °C |
+| 26 Desember 12:02–12:35, baterai diam | rentang TT02, TT03, TT05, TT06 | 5.7 °C | 3.5 °C |
 | S05, kenaikan selama discharge | TT02 / TT03 | 15.5 / 15.3 °C | 15.0 / 14.3 °C |
 | | TT04 / TT06 | **22.3 / 19.6 °C** | **15.8 / 14.3 °C** |
 | | TT05 | 13.5 °C | 11.2 °C |

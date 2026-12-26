@@ -19,6 +19,7 @@ Laporan ini memuat hasil pengujian perangkat lunak versi 2.1.0 pada 26 Desember 
 | Tampilan dashboard di Chrome | 6 skenario | 0 galat JavaScript, 0 permintaan gagal |
 | Workbook di Excel 16 | pembukaan dan hitung ulang | 0 galat rumus |
 | Aplikasi Flutter | `flutter analyze`, `flutter test` | 0 temuan, 10 uji lulus |
+| Pemasangan dari nol | klon baru, `npm install`, `npm start`, `npm test` | lulus tanpa Visual Studio |
 | Kredensial pada repositori | pemindaian seluruh berkas | 0 temuan |
 
 **Lingkungan:** Windows 11, Node.js 24.11.1, npm 11.6.2, Chrome, Excel 16, Arduino CLI 1.4.1 (AVR 1.8.7, ESP32 3.3.8), Flutter 3.41.4.

@@ -87,12 +87,12 @@ Persamaan ini linier dan hanya didukung titik 19.5 °C dan 29.0 °C. Pembacaan d
 
 > **Koefisien tidak seragam.** Lereng TT04, TT05, dan TT06 menyimpang 16–30 % dari kurva NTC B3950, sedangkan TT01–TT03 menyimpang 4–7 %. Menurut perhitungan, enam sensor pada suhu 45 °C yang sama akan terbaca 43.6 sampai 52.6 °C. Kalibrasi ulang bersama diperlukan sebelum temperatur antarsel dibandingkan. Data dan langkahnya ada di [CALIBRATION_PROCEDURE.md](CALIBRATION_PROCEDURE.md), bagian 8.
 
-Keadaan sensor menurut rekaman 19–25 Desember 2026:
+Keadaan sensor menurut rekaman 19–26 Desember 2026:
 
 | Sensor | Temuan | Pemeriksaan yang disarankan |
 |---|---|---|
-| TT01 | S03, S04, dan S06: nilai mengambang −20 sampai 73 °C, sebagian kosong. S05: tertahan di 54–56 °C | Kabel dan konektor A0. Pola mengambang khas masukan ADC yang terbuka |
-| TT04 | S03 dan S04: kosong. S05: terbaca wajar. S06: −17 sampai −0.4 °C, kembali wajar pada 25 Desember pukul ±18:16 | Kabel dan konektor A3 |
+| TT01 | S03, S04, dan S06: nilai mengambang −20 sampai 73 °C, sebagian kosong. S05: tertahan di 54–56 °C. **26 Desember 12:02–12:35: masih mengambang**, melompat lebih dari 5 °C sebanyak 1,129 kali dalam 2,021 sampel | Kabel dan konektor A0. Pola mengambang khas masukan ADC yang terbuka |
+| TT04 | S03 dan S04: kosong. S05: terbaca wajar. S06: −17 sampai −0.4 °C, sempat wajar pada 25 Desember pukul ±18:16. **26 Desember 12:02–12:35: kembali −20 sampai 2 °C** | Kabel dan konektor A3 |
 | TT03 | Turun dari 22.4 ke ±15 °C pada 25 Desember, 16:53–16:59 | Kontak sensor pada sel |
 | Semua | Saat baterai diam, selisih antarsensor mencapai 5–7 °C | Kalibrasi ulang bersama pada satu suhu acuan |
 

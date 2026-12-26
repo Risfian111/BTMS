@@ -31,7 +31,7 @@ Arus sebenarnya mengikuti tegangan pack, suhu resistor, serta resistansi kabel d
 | Arus di atas batas pemantauan 20 A | Terjadi pada 4 dan 6 wirewound | Alarm OC akan aktif. **Jangan menaikkan batas hanya agar alarm hilang.** Pastikan dahulu kemampuan sel, JK BMS, kabel, konektor, dan sekring |
 | Sambungan panas | Pada S06 resistansi jalur daya sekitar 42 mΩ, dua kali lipat S05. Pada resistansi itu, panas di sambungan mencapai 23 W pada 23 A dan 52 W pada 35 A | Kencangkan dan bersihkan sambungan sebelum pengujian 4 dan 6 wirewound. Lihat bagian 4 |
 | Sel lemah | Sel 2 paling rendah pada semua sesi | Seimbangkan sel sebelum uji kapasitas. Sel terlemah menentukan akhir discharge |
-| Suhu sel tidak terpantau | TT01 dan TT04 pernah tidak sah | Perbaiki sebelum pengujian. Jangan mengganti nilainya dengan rata-rata sensor lain |
+| Suhu sel tidak terpantau | TT01 dan TT04 tidak sah pada S06 dan pada rekaman 26 Desember | Perbaiki sebelum pengujian. Jangan mengganti nilainya dengan rata-rata sensor lain |
 
 Permukaan resistor dapat mencapai ratusan derajat. Jauhkan dari baterai, kabel sense, dan bahan yang mudah terbakar. Sediakan alat pemadam yang sesuai.
 
