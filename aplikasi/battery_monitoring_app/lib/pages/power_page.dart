@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../core/controller.dart';
 import '../core/format.dart';
-import '../ui/cell_tile.dart';
+import '../core/models.dart';
 import '../ui/theme.dart';
 import '../ui/time_chart.dart';
 import '../ui/widgets.dart';
@@ -43,16 +43,25 @@ class _PowerPageState extends State<PowerPage> {
       TwoCol(children: [
         KpiTile(label: 'Tegangan pack', value: num(d.packVoltage, 2), unit: 'V', icon: Icons.battery_charging_full_rounded, color: p.s(0)),
         KpiTile(
-          label: 'Arus',
+          label: methodLabels[d.method] ?? 'Arus',
           value: num(d.packCurrent, 2),
           unit: 'A',
           icon: Icons.swap_vert_rounded,
           color: p.s(2),
-          footer: Text(modeOf(d.packCurrent, c.config?.deadband ?? .2)),
+          footer: Text('Arus utama · ${directionLabel(d.direction)}'),
         ),
         KpiTile(label: 'Daya', value: num(d.packPower, 1), unit: 'W', icon: Icons.bolt_rounded, color: p.s(1)),
         KpiTile(label: 'SOC (indikatif)', value: num(d.soc, 0), unit: '%', icon: Icons.battery_5_bar_rounded, color: p.s(5)),
       ]),
+      AppCard(
+        title: 'Arus per sensor',
+        icon: Icons.compare_arrows_rounded,
+        child: Column(children: [
+          InfoRow('INA226 EST', '${num(d.estimatedCurrent, 2)} A'),
+          InfoRow('JK BMS', '${num(d.jkCurrent, 2)} A'),
+          InfoRow('INA226 mentah', '${num(d.rawCurrent, 2)} A', valueColor: p.text2),
+        ]),
+      ),
       AppCard(
         title: 'Energi sesi',
         icon: Icons.electric_meter_rounded,

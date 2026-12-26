@@ -96,7 +96,7 @@ class _OverviewPageState extends State<OverviewPage> {
         icon: Icons.shield_rounded,
         onTap: () => widget.onOpenTab(4),
         child: TwoCol(gap: 8, children: [
-          for (final e in params.entries) _protMini(context, e.key, e.value, d.params[e.key]),
+          for (final e in params.entries) _protMini(context, e.value, d.params[e.key] ?? ParamStatus.noData),
         ]),
       ),
     ]);
@@ -150,17 +150,22 @@ class _OverviewPageState extends State<OverviewPage> {
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Row(children: [
               Icon(
-                d.overall == Level.normal ? Icons.verified_user_rounded : Icons.warning_rounded,
+                d.overall == Level.normal
+                    ? Icons.verified_user_rounded
+                    : d.overall == Level.waiting
+                        ? Icons.hourglass_empty_rounded
+                        : Icons.warning_rounded,
                 color: d.overall == Level.trip ? Palette.crit : lv.fill,
                 size: 20,
               ),
               const SizedBox(width: 6),
-              Text(levelLabel(d.overall),
-                  style: TextStyle(fontFamily: fontDisplay, fontSize: 18, fontWeight: FontWeight.w800, color: d.overall == Level.trip ? Palette.crit : lv.ink)),
-              const Spacer(),
-              Text(modeOf(d.packCurrent, c.config?.deadband ?? .2), style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: p.text2)),
+              Expanded(
+                child: Text(d.overallLabel,
+                    style: TextStyle(fontFamily: fontDisplay, fontSize: 18, fontWeight: FontWeight.w800, color: d.overall == Level.trip ? Palette.crit : lv.ink)),
+              ),
             ]),
             const SizedBox(height: 6),
+            InfoRow('Arah arus', directionLabel(d.direction)),
             InfoRow('Energi sesi', inSession ? '${num(d.ahSession, 3)} Ah · ${num(d.whSession, 1)} Wh' : 'Belum ada sesi',
                 valueColor: inSession ? null : p.text3),
             InfoRow('Sesi', inSession ? (c.session.label ?? c.session.id ?? 'Berjalan') : 'Tidak aktif',
@@ -171,11 +176,16 @@ class _OverviewPageState extends State<OverviewPage> {
     );
   }
 
-  Widget _protMini(BuildContext context, String key, ParamInfo info, ParamStatus? s) {
+  Widget _protMini(BuildContext context, ParamInfo info, ParamStatus s) {
     final p = context.pal;
-    final lvl = s?.level ?? Level.normal;
+    final lvl = s.level;
     final col = p.level(lvl);
-    final icon = lvl == Level.normal ? Icons.check_circle_rounded : lvl == Level.warning ? Icons.error_rounded : Icons.cancel_rounded;
+    final icon = switch (lvl) {
+      Level.normal => Icons.check_circle_rounded,
+      Level.warning => Icons.error_rounded,
+      Level.waiting => Icons.help_outline_rounded,
+      _ => Icons.cancel_rounded,
+    };
     return Container(
       padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(color: p.surface2, borderRadius: BorderRadius.circular(10)),
@@ -185,7 +195,7 @@ class _OverviewPageState extends State<OverviewPage> {
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(info.name, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700), maxLines: 1, overflow: TextOverflow.ellipsis),
-            Text('${num(s?.actual, info.digits)} ${info.unit}', style: TextStyle(fontSize: 11.5, color: p.text3, fontWeight: FontWeight.w500)),
+            Text(s.actual == null ? s.label : '${num(s.actual, info.digits)} ${info.unit}', style: TextStyle(fontSize: 11.5, color: p.text3, fontWeight: FontWeight.w500)),
           ]),
         ),
       ]),

@@ -40,8 +40,11 @@ class CellTile extends StatelessWidget {
         Row(children: [
           Text('Sel ${cell.index}', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: p.text2)),
           const Spacer(),
+          // Kartu ringkas terlalu sempit untuk teks status; rinciannya ada di halaman Sel.
           if (abnormal)
-            LevelBadge(lvl.level, text: lvl.text)
+            detail
+                ? LevelBadge(lvl.level, text: lvl.text)
+                : Icon(Icons.error_rounded, size: 16, color: p.level(lvl.level).fill, semanticLabel: lvl.text)
           else if (tag != null)
             Text(tag, style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: barColor)),
         ]),
@@ -118,11 +121,4 @@ class CellBarKey extends StatelessWidget {
       const KeyDot(Palette.crit, 'Lewat batas'),
     ]);
   }
-}
-
-String modeOf(double? current, double deadband) {
-  if (current == null) return '--';
-  if (current < -deadband) return 'Discharge';
-  if (current > deadband) return 'Charge';
-  return 'Diam';
 }

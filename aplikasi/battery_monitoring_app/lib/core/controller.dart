@@ -160,6 +160,14 @@ class BtmsController extends ChangeNotifier {
     _lastLevel = Level.waiting;
   }
 
+  /// Payload server tanpa koneksi jaringan, untuk uji tampilan.
+  @visibleForTesting
+  void receive({required Map<String, dynamic> snapshot, required Map<String, dynamic> telemetry}) {
+    socketConnected = everConnected = true;
+    _applySnapshot(snapshot);
+    _applyTelemetry(telemetry);
+  }
+
   void _applySnapshot(Map<String, dynamic> s) {
     config = BtmsConfig.fromJson(asMap(s['config']));
     link = s['link'] == null ? null : LinkState.fromJson(asMap(s['link']));

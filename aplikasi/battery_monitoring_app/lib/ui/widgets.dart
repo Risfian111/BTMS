@@ -229,15 +229,20 @@ class InfoRow extends StatelessWidget {
     final p = context.pal;
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 5),
-      child: Row(children: [
-        Expanded(child: Text(label, style: TextStyle(fontSize: 13, color: p.text2))),
-        Text(value,
-            style: TextStyle(
-              fontSize: 13.5,
-              fontWeight: FontWeight.w700,
-              color: valueColor ?? p.text,
-              fontFeatures: const [FontFeature.tabularFigures()],
-            )),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(label, style: TextStyle(fontSize: 13, color: p.text2)),
+        const SizedBox(width: 10),
+        // Nilai panjang, misalnya label sesi, turun ke baris berikutnya.
+        Expanded(
+          child: Text(value,
+              textAlign: TextAlign.right,
+              style: TextStyle(
+                fontSize: 13.5,
+                fontWeight: FontWeight.w700,
+                color: valueColor ?? p.text,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              )),
+        ),
       ]),
     );
   }

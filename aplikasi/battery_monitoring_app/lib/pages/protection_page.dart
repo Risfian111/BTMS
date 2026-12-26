@@ -56,7 +56,7 @@ class _ProtectionPageState extends State<ProtectionPage> {
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text('Status sistem', style: Theme.of(context).textTheme.labelMedium),
-              Text(d == null ? 'Menunggu data' : levelLabel(overall),
+              Text(d == null ? 'Menunggu data' : d.overallLabel,
                   style: TextStyle(fontFamily: fontDisplay, fontSize: 22, fontWeight: FontWeight.w800, color: overall == Level.normal ? p.text : heroColor)),
             ]),
           ),
@@ -69,7 +69,7 @@ class _ProtectionPageState extends State<ProtectionPage> {
         const SizedBox(width: 8),
         Expanded(child: _count(context, 'Kanal valid', valid, null)),
       ]),
-      for (final e in params.entries) _paramCard(context, e.key, e.value, d?.params[e.key]),
+      for (final e in params.entries) _paramCard(context, e.key, e.value, d?.params[e.key] ?? ParamStatus.noData),
       AppCard(
         title: 'Riwayat event',
         icon: Icons.history_rounded,
@@ -100,23 +100,23 @@ class _ProtectionPageState extends State<ProtectionPage> {
     );
   }
 
-  Widget _paramCard(BuildContext context, String key, ParamInfo info, ParamStatus? s) {
+  Widget _paramCard(BuildContext context, String key, ParamInfo info, ParamStatus s) {
     final p = context.pal;
     final th = widget.c.th;
-    final lvl = s?.level ?? Level.normal;
+    final lvl = s.level;
     final col = lvl == Level.trip ? Palette.crit : p.level(lvl).fill;
     final close = closeness(key, s, th);
-    final a = s?.actual;
-    final lim = s?.threshold;
+    final a = s.actual;
+    final lim = s.threshold;
     // Sisa dalam satuan aslinya: UV dihitung ke bawah, lainnya ke atas.
     final margin = (a == null || lim == null) ? null : key == 'uv' ? a - lim : lim - a;
     final marginText = margin == null ? 'Sisa --' : margin >= 0 ? 'Sisa ${num(margin, info.digits)} ${info.unit}' : 'Lewat ${num(-margin, info.digits)} ${info.unit}';
-    final limitText = lim == null ? 'Batas --' : 'Batas ${num(lim, info.digits)} ${info.unit}${s?.target != null ? ' · ${prettyTarget(s!.target)}' : ''}';
+    final limitText = lim == null ? 'Batas --' : 'Batas ${num(lim, info.digits)} ${info.unit}${s.target != null ? ' · ${prettyTarget(s.target)}' : ''}';
 
     return AppCard(
       title: info.name,
       icon: _icons[key],
-      trailing: LevelBadge(lvl),
+      trailing: LevelBadge(lvl, text: s.label),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         BigValue(num(a, info.digits), info.unit, size: 26),
         const SizedBox(height: 10),
@@ -130,8 +130,8 @@ class _ProtectionPageState extends State<ProtectionPage> {
         const SizedBox(height: 8),
         Row(children: [
           Text(marginText, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: margin != null && margin < 0 ? Palette.crit : p.text2)),
-          const Spacer(),
-          Flexible(child: Text(limitText, textAlign: TextAlign.right, style: TextStyle(fontSize: 12, color: p.text3), overflow: TextOverflow.ellipsis)),
+          const SizedBox(width: 8),
+          Expanded(child: Text(limitText, textAlign: TextAlign.right, style: TextStyle(fontSize: 12, color: p.text3), overflow: TextOverflow.ellipsis)),
         ]),
       ]),
     );
@@ -139,28 +139,28 @@ class _ProtectionPageState extends State<ProtectionPage> {
 
   Widget _eventRow(BuildContext context, ProtectionEvent ev) {
     final p = context.pal;
-    final info = params[ev.parameter];
     final acking = _acking.contains(ev.id);
+    final time = '${shortDate(ev.tStart)}${ev.active ? '' : ' – ${clock(ev.tEnd)}'}';
     return Container(
       padding: const EdgeInsets.symmetric(vertical: 10),
       decoration: BoxDecoration(border: Border(top: BorderSide(color: p.border))),
       child: Row(children: [
-        LevelBadge(ev.isTrip ? Level.trip : Level.alarm, text: ev.isTrip ? 'Trip' : 'Alarm'),
+        LevelBadge(ev.level, text: ev.typeLabel),
         const SizedBox(width: 10),
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(
-              '${info?.name ?? ev.parameter}${ev.target != null ? ' · ${prettyTarget(ev.target)}' : ''}',
+              [ev.name, if (ev.place.isNotEmpty) ev.place].join(' · '),
               style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
             ),
             Text(
-              '${num(ev.actual, info?.digits ?? 3)} ${ev.unit ?? info?.unit ?? ''} · ${shortDate(ev.tStart)}${ev.active ? '' : ' – ${clock(ev.tEnd)}'}',
+              [if (ev.valueText.isNotEmpty) ev.valueText, time].join(' · '),
               style: TextStyle(fontSize: 11.5, color: p.text3, fontWeight: FontWeight.w500),
             ),
           ]),
         ),
         if (ev.active)
-          const Padding(padding: EdgeInsets.only(right: 6), child: LevelBadge(Level.alarm, text: 'Aktif')),
+          const Padding(padding: EdgeInsets.only(right: 6), child: LevelBadge(Level.warning, text: 'Aktif')),
         if (ev.acknowledged)
           Icon(Icons.done_all_rounded, size: 18, color: p.text3)
         else

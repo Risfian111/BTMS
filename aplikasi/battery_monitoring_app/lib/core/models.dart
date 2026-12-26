@@ -28,6 +28,7 @@ DateTime? asDate(dynamic v) {
 }
 
 /// Empat tingkat status proteksi: NORMAL < WARNING < ALARM < BMS_TRIP.
+/// waiting dipakai bila status belum dapat dinilai dan tidak boleh tampak normal.
 enum Level { waiting, normal, warning, alarm, trip }
 
 Level levelOf(String? s) {
@@ -53,6 +54,36 @@ String levelLabel(Level l) => switch (l) {
       Level.waiting => 'Menunggu',
     };
 
+/// Keadaan rinci dari server, label sama dengan dashboard web (public/js/ui.js).
+const stateLabels = <String, String>{
+  'BMS_TRIP_CONFIRMED': 'Trip JK terkonfirmasi',
+  'BMS_TRIP_INFERRED': 'Trip JK (perkiraan)',
+  'SENSOR_FAULT': 'Gangguan sensor',
+  'BMS_OFFLINE': 'JK BMS offline',
+  'CAN_OFFLINE': 'CAN offline',
+  'MQTT_OFFLINE': 'MQTT offline',
+  'DATA_STALE': 'Data basi',
+  'UNKNOWN': 'UNKNOWN',
+};
+
+/// Arah dari server (current.direction). Tidak pernah ditebak dari tanda angka:
+/// konvensi server V1 berlawanan dengan konvensi sekarang.
+String directionLabel(String? direction) => switch (direction) {
+      'DISCHARGING' => 'Discharge',
+      'CHARGING' => 'Charge',
+      'IDLE' => 'Diam',
+      'UNKNOWN' => 'Arah UNKNOWN',
+      _ => '--',
+    };
+
+/// Kanal arus yang dipakai kartu utama, daya, Ah, dan Wh.
+const methodLabels = <String, String>{
+  'INA_EST': 'INA226 EST',
+  'INA_COMPENSATED': 'INA226 terkalibrasi',
+  'INA_RAW': 'INA226 mentah',
+  'JK_BMS': 'JK BMS',
+};
+
 class Thresholds {
   const Thresholds({
     this.cellOverVoltage = 3.65,
@@ -60,6 +91,8 @@ class Thresholds {
     this.overCurrent = 20,
     this.overTemperature = 45,
     this.warningRatio = 0.9,
+    this.warnHigh,
+    this.warnLow,
   });
 
   final double cellOverVoltage;
@@ -68,14 +101,20 @@ class Thresholds {
   final double overTemperature;
   final double warningRatio;
 
+  /// Batas perhatian tegangan sel dari server; kosong bila server tidak mengirimnya.
+  final double? warnHigh;
+  final double? warnLow;
+
   double get span => cellOverVoltage - cellUnderVoltage;
 
-  factory Thresholds.fromJson(Map<String, dynamic> j) => Thresholds(
+  factory Thresholds.fromJson(Map<String, dynamic> j, [Map<String, dynamic> warning = const {}]) => Thresholds(
         cellOverVoltage: asDouble(j['cellOverVoltage']) ?? 3.65,
         cellUnderVoltage: asDouble(j['cellUnderVoltage']) ?? 2.5,
         overCurrent: asDouble(j['overCurrent']) ?? 20,
         overTemperature: asDouble(j['overTemperature']) ?? 45,
         warningRatio: asDouble(j['warningRatio']) ?? 0.9,
+        warnHigh: asDouble(warning['ov']),
+        warnLow: asDouble(warning['uv']),
       );
 }
 
@@ -86,25 +125,24 @@ class BtmsConfig {
     this.chemistry,
     this.configuration,
     this.capacityAh,
-    this.deadband = 0.2,
   });
 
   final int cellCount;
   final Thresholds thresholds;
   final String? chemistry;
   final String? configuration;
+
+  /// Kapasitas efektif yang dipakai C-rate dan estimasi waktu.
   final double? capacityAh;
-  final double deadband;
 
   factory BtmsConfig.fromJson(Map<String, dynamic> j) {
     final b = asMap(j['battery']);
     return BtmsConfig(
       cellCount: asInt(j['cellCount']) ?? asInt(b['cellCount']) ?? 6,
-      thresholds: Thresholds.fromJson(asMap(j['thresholds'])),
+      thresholds: Thresholds.fromJson(asMap(j['thresholds']), asMap(j['warning'])),
       chemistry: b['chemistry']?.toString(),
       configuration: b['configuration']?.toString(),
-      capacityAh: asDouble(b['capacityAh']),
-      deadband: asDouble(j['tripCurrentDeadband']) ?? 0.2,
+      capacityAh: asDouble(b['effectiveCapacityAh']) ?? asDouble(b['capacityAh']),
     );
   }
 }
@@ -133,20 +171,38 @@ class Cell {
       );
 }
 
+/// Status satu parameter, aturannya sama dengan paramView() di web: tanpa data
+/// valid tidak tampak normal, dan normal pada sebagian kanal disebutkan jumlahnya.
 class ParamStatus {
-  const ParamStatus({required this.level, this.actual, this.threshold, this.target});
+  const ParamStatus({required this.level, required this.label, this.actual, this.threshold, this.target});
+
+  static const noData = ParamStatus(level: Level.waiting, label: 'Tanpa data');
 
   final Level level;
+  final String label;
   final double? actual;
   final double? threshold;
   final String? target;
 
-  factory ParamStatus.fromJson(Map<String, dynamic> j) => ParamStatus(
-        level: levelOf(j['state']?.toString()),
-        actual: asDouble(j['actual']),
-        threshold: asDouble(j['threshold']),
-        target: j['target']?.toString(),
-      );
+  factory ParamStatus.fromJson(Map<String, dynamic> j) {
+    final state = levelOf(j['state']?.toString());
+    final actual = asDouble(j['actual']);
+    final threshold = asDouble(j['threshold']);
+    final target = j['target']?.toString();
+    if (state != Level.alarm && (actual == null || j['hasData'] == false)) {
+      return ParamStatus(level: Level.waiting, label: noData.label, threshold: threshold);
+    }
+    final valid = asInt(j['validCount']);
+    final total = asInt(j['channelCount']);
+    final partial = state == Level.normal && valid != null && total != null && valid < total;
+    return ParamStatus(
+      level: partial ? Level.warning : state,
+      label: partial ? '$valid/$total sensor' : levelLabel(state),
+      actual: actual,
+      threshold: threshold,
+      target: target,
+    );
+  }
 }
 
 class LinkState {
@@ -177,8 +233,9 @@ class SessionInfo {
 
   factory SessionInfo.fromJson(Map<String, dynamic> j) {
     final m = asMap(j['metadata']);
+    final count = asInt(m['wirewoundCount']);
     final parts = [
-      m['cRate'],
+      count != null && count > 0 ? '$count wirewound' : m['cRate'],
       if (m['cellSpacingMm'] != null) '${m['cellSpacingMm']} mm',
       m['workingFluid'],
       if (m['repetition'] != null) 'R${m['repetition']}',
@@ -212,7 +269,13 @@ class Telemetry {
     this.tAvg,
     this.tMinSensor,
     this.tMaxSensor,
+    this.jkCurrent,
+    this.rawCurrent,
+    this.estimatedCurrent,
+    this.direction,
+    this.method,
     this.overall = Level.waiting,
+    this.overallLabel = 'Menunggu',
     this.params = const {},
     this.bmsTripped = false,
     this.tripSource,
@@ -238,7 +301,15 @@ class Telemetry {
   final double? tAvg;
   final int? tMinSensor;
   final int? tMaxSensor;
+
+  /// Arus per sensor pada konvensi sistem: discharge positif, charge negatif.
+  final double? jkCurrent;
+  final double? rawCurrent;
+  final double? estimatedCurrent;
+  final String? direction;
+  final String? method;
   final Level overall;
+  final String overallLabel;
   final Map<String, ParamStatus> params;
   final bool bmsTripped;
   final String? tripSource;
@@ -251,8 +322,11 @@ class Telemetry {
     final pack = asMap(j['pack']);
     final v = asMap(j['voltage']);
     final temp = asMap(j['temp']);
+    final current = asMap(j['current']);
     final status = asMap(j['status']);
     final params = asMap(status['parameters']);
+    final state = status['state']?.toString();
+    final level = state == 'UNKNOWN' ? Level.waiting : levelOf(status['overall']?.toString());
     return Telemetry(
       t: asDate(j['tServerMs']) ?? DateTime.now(),
       cells: (j['cells'] as List? ?? const []).map((c) => Cell.fromJson(asMap(c))).toList(),
@@ -272,7 +346,13 @@ class Telemetry {
       tAvg: asDouble(temp['avg']),
       tMinSensor: asInt(temp['minSensor']),
       tMaxSensor: asInt(temp['maxSensor']),
-      overall: levelOf(status['overall']?.toString()),
+      jkCurrent: asDouble(current['bms']),
+      rawCurrent: asDouble(current['rawNormalized']),
+      estimatedCurrent: asDouble(current['compensatedNormalized']),
+      direction: current['direction']?.toString(),
+      method: current['method']?.toString(),
+      overall: level,
+      overallLabel: stateLabels[state] ?? levelLabel(level),
       params: params.map((k, p) => MapEntry(k, ParamStatus.fromJson(asMap(p)))),
       bmsTripped: status['bmsTripped'] == true,
       tripSource: status['tripSource']?.toString(),
@@ -292,11 +372,15 @@ class ProtectionEvent {
     this.unit,
     this.tStart,
     this.tEnd,
+    this.severity,
+    this.source,
     this.acknowledged = false,
   });
 
   final String id;
   final String type;
+  final String? severity;
+  final String? source;
   final String parameter;
   final String? target;
   final double? actual;
@@ -308,6 +392,37 @@ class ProtectionEvent {
   bool get isTrip => type == 'BMS_TRIP';
   bool get active => tEnd == null;
 
+  Level get level => isTrip
+      ? Level.trip
+      : type == 'FAULT' && severity != 'ALARM'
+          ? Level.warning
+          : Level.alarm;
+
+  /// Trip hasil dugaan selalu disebut perkiraan.
+  String get typeLabel => isTrip
+      ? (source == 'jkbms' ? 'Trip' : 'Trip, perkiraan')
+      : type == 'FAULT'
+          ? 'Gangguan'
+          : 'Alarm';
+
+  String get name {
+    final ntc = RegExp(r'^ntc(\d)$').firstMatch(parameter);
+    return params[parameter]?.name ?? eventNames[parameter] ?? (ntc != null ? 'Sensor suhu TT0${ntc.group(1)}' : parameter);
+  }
+
+  /// Sasaran yang sudah tersirat dari nama kejadian tidak diulang.
+  String get place {
+    final text = target ?? '';
+    return RegExp(r'^(link|can|bms|ina226|pack|TT0\d)$', caseSensitive: false).hasMatch(text) ? '' : prettyTarget(text);
+  }
+
+  String get valueText {
+    final v = actual;
+    if (v == null) return '';
+    if (unit == 'bit') return '0x${v.toInt().toRadixString(16).toUpperCase().padLeft(8, '0')}';
+    return '${v.toStringAsFixed(params[parameter]?.digits ?? 3)} ${unit == 'degC' ? '°C' : unit ?? ''}'.trim();
+  }
+
   factory ProtectionEvent.fromJson(Map<String, dynamic> j) => ProtectionEvent(
         id: j['id']?.toString() ?? '',
         type: j['type']?.toString() ?? 'ALARM',
@@ -317,6 +432,8 @@ class ProtectionEvent {
         unit: j['unit']?.toString(),
         tStart: asDate(j['tStart']),
         tEnd: asDate(j['tEnd']),
+        severity: j['severity']?.toString(),
+        source: j['source']?.toString(),
         acknowledged: j['acknowledged'] == true,
       );
 }
@@ -337,6 +454,20 @@ const params = <String, ParamInfo>{
   'ot': ParamInfo('Suhu Tinggi', 'OT', '°C', 1),
 };
 
+/// Nama kejadian selain parameter batas, sama dengan public/js/events.js.
+const eventNames = <String, String>{
+  'trip': 'Pemutusan oleh JK BMS',
+  'bms_alarm': 'Alarm JK BMS',
+  'bms_offline': 'JK BMS tidak terbaca',
+  'can_offline': 'CAN terputus',
+  'ina_pack': 'INA226 tidak valid',
+  'cell_voltage': 'Tegangan sel tidak valid',
+  'polarity_mismatch': 'Arah arus bertentangan',
+  'cell_imbalance': 'Selisih tegangan sel',
+  'MQTT_OFFLINE': 'MQTT terputus',
+  'DATA_STALE': 'Data tidak diperbarui',
+};
+
 /// "sel1" -> "Sel 1", "sensor4" -> "Sensor 4", "pack" -> "Pack".
 String prettyTarget(String? t) {
   if (t == null) return '';
@@ -351,12 +482,12 @@ String prettyTarget(String? t) {
 /// Status satu sel terhadap ambang OV/UV (sama dengan cellLevel di web).
 ({String text, Level level}) cellLevel(Cell c, Thresholds th) {
   final v = c.voltage;
-  if (v == null) return (text: '--', level: Level.waiting);
   if (!c.voltageValid) return (text: 'Tidak valid', level: Level.warning);
+  if (v == null) return (text: '--', level: Level.waiting);
   if (v >= th.cellOverVoltage) return (text: 'Tinggi', level: Level.alarm);
   if (v <= th.cellUnderVoltage) return (text: 'Rendah', level: Level.alarm);
   final band = th.span * (1 - th.warningRatio);
-  if (v >= th.cellOverVoltage - band || v <= th.cellUnderVoltage + band) {
+  if (v >= (th.warnHigh ?? th.cellOverVoltage - band) || v <= (th.warnLow ?? th.cellUnderVoltage + band)) {
     return (text: 'Perhatian', level: Level.warning);
   }
   return (text: 'Normal', level: Level.normal);
