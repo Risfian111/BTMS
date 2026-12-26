@@ -5,7 +5,8 @@
  *
  * Baris ditulis langsung ke stream (respons HTTP), tidak ditahan seluruhnya
  * di memori. Nilai selalu ditulis sebagai angka, tanggal, atau teks biasa,
- * tidak pernah sebagai formula, sehingga teks berawalan '=' tetap teks.
+ * dengan formula terbatas pada ekspresi yang dibuat aplikasi. Teks dari
+ * pengguna atau perangkat tidak pernah ditulis sebagai formula.
  */
 
 const ExcelJS = require('exceljs');
@@ -25,7 +26,9 @@ function columnKind(name) {
   if (/_lokal$/.test(n)) return { kind: 'time', numFmt: TIME_FMT };
   if (/^(sample_id|seq|sequence|uptime_ms|bms_online|ov|uv|oc|ot|bms_trip|valid|current_flowing|acknowledged|alarm_bits)$/.test(n) ||
       /(_idx|_valid|^valid_\w+)$/.test(n)) return { kind: 'int', numFmt: '0' };
-  if (n === 'elapsed_s') return { kind: 'num', numFmt: '0.0' };
+  if (n === 'elapsed_s') return { kind: 'num', numFmt: '0.000' };
+  if (/(_signed_a|_normalized_a|_gain|offset_a|_ohm|_rate_actual|_mv|^ci95_|^slope$|^intercept$)/.test(n))
+    return { kind:'num', numFmt:'0.0000000' };
   if (/soc/.test(n)) return { kind: 'num', numFmt: '0.0' };
   if (/_pct$/.test(n)) return { kind: 'num', numFmt: '0.000' };
   if (/^ah|_ah$/.test(n)) return { kind: 'num', numFmt: '0.0000' };
@@ -38,18 +41,12 @@ function columnKind(name) {
   return { kind: 'text', numFmt: null };
 }
 
-/** Epoch ms -> Date yang, ditulis exceljs, tampil sebagai jam lokal server. */
+/** Excel tidak menyimpan zona waktu. Jam lokal selalu Asia/Jakarta (WIB). */
 function localDate(ms) {
-  if (!Number.isFinite(ms)) return null;
-  return new Date(ms - new Date(ms).getTimezoneOffset() * 60000);
+  return Number.isFinite(ms) ? new Date(ms + 7*3600000) : null;
 }
 
-function tzLabel(ms = Date.now()) {
-  const off = -new Date(ms).getTimezoneOffset();
-  const sign = off >= 0 ? '+' : '-';
-  const abs = Math.abs(off);
-  return `UTC${sign}${String(Math.floor(abs / 60)).padStart(2, '0')}:${String(abs % 60).padStart(2, '0')}`;
-}
+function tzLabel() { return 'UTC+07:00'; }
 
 function createWorkbook(stream) {
   const wb = new ExcelJS.stream.xlsx.WorkbookWriter({ stream, useStyles: true, useSharedStrings: false });
@@ -81,7 +78,7 @@ function columnWidths(headers, kinds, sampleRows) {
  * "<nama> (2)", dst., masing-masing dengan header sendiri.
  * Mengembalikan jumlah baris data yang ditulis.
  */
-async function writeTable(wb, name, headers, rows, { sampleRows = [], yieldEvery = 2000 } = {}) {
+async function writeTable(wb, name, headers, rows, { sampleRows = [], yieldEvery = 2000, highlight = [] } = {}) {
   const kinds = headers.map(columnKind);
   const widths = columnWidths(headers, kinds, sampleRows);
   let sheetNo = 0;
@@ -92,6 +89,16 @@ async function writeTable(wb, name, headers, rows, { sampleRows = [], yieldEvery
   const finishSheet = () => {
     if (!ws) return;
     ws.autoFilter = { from: { row: 1, column: 1 }, to: { row: Math.max(1, rowInSheet + 1), column: headers.length } };
+    for (const key of highlight) {
+      const col = headers.indexOf(key) + 1;
+      if (!col || !rowInSheet) continue;
+      const letter = ws.getColumn(col).letter;
+      const test = key.startsWith('valid_') ? letter+'2=0' :
+        ['sensor_fault','alarm_active'].includes(key) ? letter+'2=1' : letter+'2<>"GOOD"';
+      ws.addConditionalFormatting({ ref:letter+'2:'+letter+(rowInSheet+1),
+        rules:[{type:'expression',formulae:['AND('+letter+'2<>"",'+test+')'],
+          style:{ fill:{type:'pattern', pattern:'solid', bgColor:{argb:'FFFFC7CE'}} }}] });
+    }
     ws.commit();
   };
   const openSheet = () => {
@@ -134,7 +141,7 @@ async function writeTable(wb, name, headers, rows, { sampleRows = [], yieldEvery
  * items: { title, subtitle?, sections: [{ heading, rows: [[label, value, numFmt?]] }] }
  */
 function writeSummarySheet(wb, name, { title, subtitle, sections }) {
-  const ws = wb.addWorksheet(name);
+  const ws = wb.addWorksheet(name, {views:[{state:'frozen',ySplit:1}]});
   const labelWidth = Math.min(40, Math.max(22, ...sections.flatMap((s) => s.rows.map((r) => String(r[0]).length + 2))));
   const valueWidth = Math.min(90, Math.max(30, ...sections.flatMap((s) => s.rows.map((r) => displayLength(r[1]) + 2))));
   ws.columns = [{ key: 'k', width: labelWidth }, { key: 'v', width: valueWidth }];
@@ -182,9 +189,9 @@ function setDownloadHeaders(res, fileName, contentType, rows) {
 
 /** yyyymmdd-HHMMSS dalam jam lokal server, untuk nama berkas. */
 function stamp(ms) {
-  const d = new Date(ms);
+  const d = localDate(ms);
   const p = (n) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
+  return `${d.getUTCFullYear()}${p(d.getUTCMonth() + 1)}${p(d.getUTCDate())}-${p(d.getUTCHours())}${p(d.getUTCMinutes())}${p(d.getUTCSeconds())}`;
 }
 
 module.exports = {

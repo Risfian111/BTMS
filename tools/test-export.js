@@ -12,6 +12,8 @@ const path = require('node:path');
 const http = require('node:http');
 const express = require('express');
 const ExcelJS = require('exceljs');
+const JSZip = require('jszip');
+const { SHEETS } = require('../server/export/session-export');
 
 const config = require('../config').get();
 const { CsvWriter } = require('../server/session/csv');
@@ -61,6 +63,7 @@ function makeSession(id, { withValidation, operator, notes, rows = 30 }) {
       if (c === 'elapsed_s') return (i * 1.0).toFixed(1);
       if (c === 'seq') return String(i % 256);
       if (c === 'status') return 'NORMAL';
+      if (c === 'sign_known' || c.startsWith('valid_')) return '1';
       if (c === 'current_A') return '-8.800';
       if (c === 'bms_soc') return '';
       return '3.3000';
@@ -162,8 +165,8 @@ function columnValues(ws, header) {
       const eventsCsv = fs.readFileSync(path.join(tmp, config.logging.eventDir, sessionList[0].files.events), 'utf8');
       const rows = decodeExcelCsv(toExcelCsv(eventsCsv));
       assert.equal(rows[0][0], 'id');
-      // Penulis kanonis mengganti " dengan ' di catatan; koma & baris baru tetap.
-      assert.equal(rows[1][rows[0].indexOf('note')], "'=HYPERLINK('x'), dengan koma\nbaris kedua");
+      // Catatan kanonis tetap utuh, formula dinetralkan hanya di unduhan Excel.
+      assert.equal(rows[1][rows[0].indexOf('note')], "'=HYPERLINK(\"x\"), dengan koma\nbaris kedua");
     });
 
     await test('unduh CSV sesi (?excel=1): content type, nama, metadata, jumlah baris; berkas asli tak berubah', async () => {
@@ -186,7 +189,7 @@ function columnValues(ws, header) {
       assert.ok(raw.buf.equals(before), 'unduhan tanpa ?excel=1 tetap berkas asli');
     });
 
-    await test('workbook sesi: Ringkasan + Data (semua baris) + Event; tanpa sheet Validasi palsu', async () => {
+    await test('workbook sesi: 14 sheet, data lengkap, formula terkontrol, 13 grafik XY', async () => {
       const { res, buf } = await get(server, '/api/sessions/S90/export.xlsx');
       assert.equal(res.status, 200);
       assert.equal(res.headers.get('content-type'), XLSX_MIME);
@@ -194,9 +197,9 @@ function columnValues(ws, header) {
       assert.equal(res.headers.get('x-export-rows'), '30');
       assert.equal(buf.subarray(0, 2).toString(), 'PK', 'berkas zip (xlsx), bukan CSV');
       const wb = await workbook(buf);
-      assert.deepEqual(wb.worksheets.map((w) => w.name), ['Ringkasan', 'Data', 'Event']);
+      assert.deepEqual(wb.worksheets.map((w) => w.name), SHEETS);
 
-      const data = wb.getWorksheet('Data');
+      const data = wb.getWorksheet('03_Raw_Data');
       const header = data.getRow(1).values.slice(1);
       assert.deepEqual(header.filter((h) => h !== 'timestamp_lokal'), A.cols, 'header asli lengkap & berurutan');
       assert.equal(data.rowCount, 31, 'header + 30 baris, tanpa downsampling');
@@ -209,7 +212,7 @@ function columnValues(ws, header) {
       assert.equal(columnValues(data, 'bms_soc')[0], null, 'nilai kosong tetap kosong');
       assert.equal(data.getRow(2).getCell(header.indexOf('pack_V') + 1).numFmt, '0.0000');
 
-      const summary = wb.getWorksheet('Ringkasan');
+      const summary = wb.getWorksheet('01_Ringkasan');
       const pairs = new Map();
       summary.eachRow((r) => pairs.set(r.getCell(1).value, r.getCell(2)));
       assert.equal(pairs.get('ID sesi').value, 'S90');
@@ -223,22 +226,35 @@ function columnValues(ws, header) {
       assert.match(String(pairs.get('Validasi').value), /Tidak ada berkas validasi/);
       assert.ok(pairs.has('c_rate'), 'metadata CSV ikut');
 
-      const ev = wb.getWorksheet('Event');
+      const ev = wb.getWorksheet('11_Alarm_Proteksi');
       assert.equal(ev.rowCount, 2);
       const note = columnValues(ev, 'note')[0];
-      assert.equal(note, "=HYPERLINK('x'), dengan koma\nbaris kedua");
+      assert.equal(note, "=HYPERLINK(\"x\"), dengan koma\nbaris kedua");
       let formulas = 0;
       wb.eachSheet((ws) => ws.eachRow((r) => r.eachCell((c) => { if (c.type === ExcelJS.ValueType.Formula) formulas++; })));
-      assert.equal(formulas, 0, 'tidak ada formula di workbook');
+      assert.equal(formulas, 90);
+      assert.equal(wb.getWorksheet('10_Validasi_Sensor').rowCount, 1);
+      assert.match(wb.getWorksheet('07_Arus_INA226_BMS').getCell('E2').formula, /ABS/);
+      assert.ok(wb.getWorksheet('12_Kualitas_Data').conditionalFormattings.length);
+      const zip = await JSZip.loadAsync(buf);
+      const charts = zip.file(/^xl\/charts\/chart\d+\.xml$/);
+      assert.equal(charts.length,13);
+      for (const file of charts) {
+        const xml = await file.async('string');
+        assert.match(xml, /<c:scatterChart>/);
+        assert.match(xml, /\$A\$2:\$A\$31/);
+        assert.match(xml, /<c:dispBlanksAs val="gap"/);
+      }
+      assert.match(await zip.file('xl/worksheets/sheet13.xml').async('string'),/<drawing /);
     });
 
     await test('workbook sesi dengan berkas validasi -> sheet Validasi', async () => {
       const { res, buf } = await get(server, '/api/sessions/S91/export.xlsx');
       assert.equal(res.status, 200);
       const wb = await workbook(buf);
-      assert.deepEqual(wb.worksheets.map((w) => w.name), ['Ringkasan', 'Data', 'Event', 'Validasi']);
-      assert.equal(wb.getWorksheet('Data').rowCount, 6);
-      assert.equal(columnValues(wb.getWorksheet('Validasi'), 'note')[0], '@ref, multimeter');
+      assert.deepEqual(wb.worksheets.map((w) => w.name), SHEETS);
+      assert.equal(wb.getWorksheet('03_Raw_Data').rowCount, 6);
+      assert.equal(columnValues(wb.getWorksheet('10_Validasi_Sensor'), 'note')[0], '@ref, multimeter');
     });
 
     await test('ekspor sesi gagal: sesi tidak ada / berkas data hilang -> JSON error', async () => {

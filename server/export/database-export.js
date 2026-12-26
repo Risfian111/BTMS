@@ -12,6 +12,8 @@
 const { createWorkbook, writeTable, writeSummarySheet, localDate, tzLabel, safeFileName, stamp } = require('./xlsx');
 const { formatRow, encodeExcelCsv } = require('./csv-format');
 
+const { measurements } = require('./measurements');
+
 const BATCH = 1000;
 
 function headers(cellCount) {
@@ -25,7 +27,7 @@ function headers(cellCount) {
     'cell_v_min', 'cell_v_min_idx', 'cell_v_max', 'cell_v_max_idx', 'dv_cell_V',
     'temp_min_C', 'temp_min_idx', 'temp_max_C', 'temp_max_idx', 'temp_avg_C',
     'status', 'bms_trip', 'alarm_bits', 'valid',
-    ...perCell
+    ...perCell, ...Object.keys(measurements({}, {}, cellCount))
   ];
 }
 
@@ -46,7 +48,7 @@ function rowValues(r, cellCount) {
     t.voltage.min, t.voltage.minCell, t.voltage.max, t.voltage.maxCell, t.voltage.delta,
     t.temp.min, t.temp.minSensor, t.temp.max, t.temp.maxSensor, t.temp.avg,
     t.status.overall, t.status.bmsTripped ? 1 : 0, t.alarmBits, t.pack.valid ? 1 : 0,
-    ...perCell
+    ...perCell, ...Object.values(measurements(t, t.status, cellCount))
   ];
 }
 
@@ -93,7 +95,7 @@ async function writeDatabaseXlsx(stream, { database, filter, info, cellCount, is
     sections: [
       { heading: 'Filter', rows: filterRows(filter, info) },
       { heading: 'Keterangan ekspor', rows: [
-        ['Waktu', `waktu_lokal dalam ${tzLabel()} (zona waktu server); timestamp_utc = nilai asli UTC.`],
+        ['Waktu', `waktu_lokal dalam ${tzLabel()} (Asia/Jakarta); timestamp_utc = nilai asli UTC.`],
         ['Kolom *_valid', '1 = valid, 0 = tidak valid, kosong = tidak tercatat'],
         ['soc_estimasi_pct', 'Estimasi dari muatan sesi, bukan SoC BMS.'],
         ['alarm_bits', 'Nilai mentah; arti tiap bit belum dipetakan.'],

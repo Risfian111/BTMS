@@ -83,6 +83,12 @@ function quoteField(text, delimiter) {
 }
 
 /** Satu baris CSV: setiap field dinetralkan dari formula lalu di-quote bila perlu. */
+function canonicalRow(fields) {
+  // Payload mentah tidak boleh diberi awalan atau dikonversi menjadi angka.
+  return fields.map(v => quoteField(v == null || (typeof v === 'number' && !Number.isFinite(v))
+    ? '' : String(v), ',')).join(',');
+}
+
 function formatRow(fields, delimiter = '\t') {
   return fields.map((f) => quoteField(neutralizeFormula(f), delimiter)).join(delimiter);
 }
@@ -99,4 +105,4 @@ function toExcelCsv(content) {
   return encodeExcelCsv(rows.map((r) => formatRow(r)));
 }
 
-module.exports = { parseCsv, isNumericText, neutralizeFormula, formatRow, encodeExcelCsv, toExcelCsv };
+module.exports = { canonicalRow, parseCsv, isNumericText, neutralizeFormula, formatRow, encodeExcelCsv, toExcelCsv };
