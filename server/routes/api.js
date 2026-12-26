@@ -9,6 +9,7 @@
  * saat menyiapkan demonstrasi.
  */
 
+const { metadata, loadSnapshot } = require('../domain/discharge');
 const express = require('express');
 const configLoader = require('../../config');
 const path = require('path');
@@ -50,7 +51,7 @@ function createApiRouter(ctx) {
 
   router.get('/config', (req, res) => {
     res.json({
-      battery: ctx.config.battery,
+      battery: ctx.config.battery, load:ctx.config.load, current:ctx.config.current, integration:ctx.config.integration,
       thresholds: ctx.config.thresholds,
       validation: ctx.config.validation,
       testPlan: ctx.config.testPlan,
@@ -77,6 +78,16 @@ function createApiRouter(ctx) {
     } catch (err) {
       res.status(400).json({ ok: false, error: err.message });
     }
+  });
+
+  router.post('/preflight', (req, res) => {
+    try {
+      const m = metadata(req.body ?? {}, ctx.config);
+      const t = ctx.latest?.();
+      const link = ctx.getLinkStatus();
+      const fresh = link.state === 'ONLINE' && !link.stale && t && Date.now()-t.tServerMs <= ctx.config.alarms.staleAfterMs;
+      res.json(loadSnapshot(ctx.config,m,fresh ? t : null));
+    } catch (err) { res.status(400).json({error:err.message}); }
   });
 
   router.get('/sessions', (req, res) => {

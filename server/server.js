@@ -39,6 +39,7 @@ const { createApiRouter } = require('./routes/api');
 const { createFilesRouter } = require('./routes/files');
 
 const { runtime } = require('./runtime');
+const { loadSnapshot } = require('./domain/discharge');
 const { SessionEnergy } = require('./domain/session-energy');
 let { config, source, dbPath, mqtt } = runtime(configLoader.get());
 const useSimulator = source === 'sim';
@@ -109,6 +110,7 @@ app.use((err, req, res, next) => {
 const server = http.createServer(app);
 const io = new Server(server, { cors: { origin: '*' }, allowRequest: auth.allowRequest });
 const hub = new RealtimeHub(io, ctx);
+ctx.latest = () => hub.lastTelemetry;
 
 // -- Pemrosesan frame ---------------------------------------------------------
 let processed = 0;
@@ -168,6 +170,7 @@ function onFrame(payload, receivedAt) {
 }
 
 function accept(payload, telemetry) {
+  telemetry.load = loadSnapshot(config, sessions.active?.metadata, telemetry);
   const status = protection.evaluate(telemetry);
   const sessionId = sessions.active?.id ?? null;
   try {

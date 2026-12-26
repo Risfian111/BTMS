@@ -60,6 +60,7 @@ function validate(system, calibration) {
     fail('urutan tegangan sel harus min < nominal < maks');
 
   const load = system.load;
+  if (!isNum(load.resistorPowerRatingW) || load.resistorPowerRatingW <= 0) fail("Rating resistor tidak sah");
   if (!(load.resistorNominalOhm > 0)) fail('load.resistorNominalOhm harus > 0');
   if (!Number.isInteger(load.maxResistors) || load.maxResistors < 1)
     fail('load.maxResistors harus bilangan bulat >= 1');

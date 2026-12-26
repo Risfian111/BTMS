@@ -9,6 +9,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const { metadata: readMetadata } = require('../domain/discharge');
 const { randomUUID } = require('crypto');
 const { CsvWriter } = require('./csv');
 const { SessionSummary } = require('./summary');
@@ -31,30 +32,6 @@ class SessionManager {
     this.lastSummary = null;
     this.validations = [];
     this.indexPath = path.resolve(process.cwd(), config.logging.sessionIndex);
-  }
-
-  _validateMetadata(m) {
-    const plan = this.cfg.testPlan;
-    const errors = [];
-
-    const rates = plan.legacyCRates ?? plan.cRates;
-    const rate = rates.find((r) => r.label === m.cRate);
-    if (!rate) errors.push(`cRate harus salah satu dari ${rates.map((r) => r.label).join(', ')}`);
-    if (!plan.cellSpacingMm.includes(Number(m.cellSpacingMm)))
-      errors.push(`cellSpacingMm harus salah satu dari ${plan.cellSpacingMm.join(', ')}`);
-    const fluids = plan.workingFluids.map((f) => f.label ?? f);
-    if (!fluids.includes(m.workingFluid))
-      errors.push(`workingFluid harus salah satu dari ${fluids.join(', ')}`);
-    const rep = Number(m.repetition);
-    if (!Number.isInteger(rep) || rep < 1 || rep > plan.repetitions)
-      errors.push(`repetition harus 1..${plan.repetitions}`);
-
-    if (errors.length) {
-      const err = new Error(errors.join('; '));
-      err.code = 'INVALID_METADATA';
-      throw err;
-    }
-    return rate;
   }
 
   _nextId(nextNumber = 1) {
@@ -81,25 +58,15 @@ class SessionManager {
       throw err;
     }
 
-    const rate = this._validateMetadata(metadata ?? {});
+    const meta = readMetadata(metadata ?? {}, this.cfg);
     const now = new Date();
     const id = this._nextId(options.nextNumber);
 
-    const meta = {
-      cRate: metadata.cRate,
-      currentSetpoint: rate.current,
-      targetDurationMin: rate.durationMin,
-      cellSpacingMm: Number(metadata.cellSpacingMm),
-      workingFluid: metadata.workingFluid,
-      repetition: Number(metadata.repetition),
-      operator: metadata.operator || null,
-      notes: metadata.notes || null
-    };
-
-    const fileName =
-      `${id}_${meta.cRate}_${meta.cellSpacingMm}mm_` +
-      `${meta.workingFluid.slice(0, 3).toUpperCase()}_R${meta.repetition}_` +
-      `${timestampSlug(now)}.csv`;
+    const label = meta.wirewoundCount
+      ? meta.wirewoundCount + 'WR_' + String(meta.resistorNominalOhm).replace('.', 'p') + 'Ohm'
+      : meta.cRate;
+    const fileName = [id, label, meta.cellSpacingMm + 'mm', meta.workingFluidCode,
+      'R' + meta.repetition, timestampSlug(now)].join('_') + '.csv';
 
     const candidate = {
       id,
@@ -144,6 +111,8 @@ class SessionManager {
   record(d, status) {
     if (!this.active) return;
 
+    if (d.firmwareVersion && !this.active.metadata.firmwareVersion)
+      this.active.metadata.firmwareVersion = d.firmwareVersion;
     this.summary.update(d, status);
 
     const elapsedSec = (d.tServerMs - this.active.startedMs) / 1000;

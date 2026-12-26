@@ -90,6 +90,8 @@ class MqttTelemetryAdapter extends SessionEnergy {
     const data = {
       source:'mqtt', deviceId:s.deviceId, sourceProtocol:s.sourceProtocol, seq:s.seq, bootId:s.bootId,
       firmwareVersion:typeof p.firmware_version === 'string' ? p.firmware_version : null,
+      loadVoltageV:s.canConnected !== false && p.load_voltage_valid === true && Number.isFinite(p.load_voltage_v)
+        && p.load_voltage_v >= 0 && p.load_voltage_v <= cfg.validation.packVoltage.max ? p.load_voltage_v : null,
       schemaVersion:p.schema_version ?? 1, tArduino:s.uptimeMs, tServerMs:receivedAt, measurementMs:measured,
       canConnected:s.canConnected, canBusOff:p.can_bus_off === true ? true : p.can_bus_off === false ? false : null,
       alarmBits:s.bms.alarmBits, alarmValid:s.bms.alarmValid, warnings:s.warnings,

@@ -30,7 +30,7 @@
   "load": {
     "mode": "constant_resistance",
     "resistorType": "wirewound",
-    "resistorNominalOhm": 6.8,
+    "resistorNominalOhm": 3.3,
     "resistorPowerRatingW": 100,
     "maxResistors": 6,
     "cooling": "heatsink + kipas",
@@ -290,6 +290,10 @@
       {
         "code": "ASE",
         "label": "Aseton"
+      },
+      {
+        "code": "CUSTOM",
+        "label": "Custom"
       }
     ],
     "repetitions": 3,
@@ -311,7 +315,7 @@
         "durationMin": 75
       }
     ],
-    "legacyNote": "legacyCRates hanya untuk membaca/impor data lama. Sesi baru tidak memakai setpoint arus."
+    "legacyNote": "Pilihan lama untuk beban elektronik dan riwayat. Setpoint tidak mengoreksi sensor."
   },
   "serial": {
     "path": "auto",
