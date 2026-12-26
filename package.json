@@ -18,6 +18,7 @@
     "test:firmware": "node tools/sync-firmware.js --check && node tools/check-firmware.js",
     "history:copy": "node tools/import-history.js",
     "reprocess": "node tools/reprocess.js",
+    "calibrate": "node tools/calibrate.js",
     "test:loopback": "node tools/test-loopback.js",
     "test": "npm run test:pipeline && npm run test:mqtt && npm run test:protection && npm run test:sim-db && npm run test:export && npm run test:loopback"
   },

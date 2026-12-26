@@ -4,8 +4,8 @@
  * Matematika kalibrasi sensor: I_calibrated = a * I_raw + b
  *
  * Modul ini hanya menghitung kandidat kalibrasi. Kandidat TIDAK diterapkan
- * otomatis: penerapan membutuhkan persetujuan pengguna dan dicatat sebagai
- * versi kalibrasi baru (lihat server/calibration/).
+ * otomatis: peneliti memeriksa hasilnya lalu menulisnya sendiri ke
+ * config/system.json sebagai versi baru (lihat tools/calibrate.js).
  *
  * Metode:
  *   zero_offset   a = 1, b = mean(ref - raw) pada titik dengan |ref| kecil
@@ -156,4 +156,59 @@ function evaluate(points, cal, opts = {}) {
   };
 }
 
-module.exports = { IDENTITY, METHODS, SANE_GAIN, CalibrationError, apply, fit, evaluate };
+const round = (x, digits) => Number(x.toFixed(digits));
+
+/**
+ * Model kompensasi R100 sebagai garis pada konvensi sistem (discharge positif).
+ * Offset model berlaku pada pembacaan INA226 bertanda asli; inaSign bernilai
+ * +1 bila sensor positif saat discharge dan -1 bila negatif.
+ */
+function r100Line(model, inaSign = 1) {
+  return { gain: model.gain, offset: -inaSign * model.offsetA * model.gain };
+}
+
+/**
+ * Kandidat model kompensasi R100 dari titik terhadap alat ukur independen.
+ *
+ *   I_acuan    = gain x I_mentah + b        regresi, discharge positif
+ *   INA_ZERO_A = inaSign x (-b / gain)      kembali ke tanda asli sensor
+ *   R_LOOP     = (gain - 1) x R100 - R_EXTERNAL
+ *
+ * rangeA adalah rentang arus acuan yang benar-benar diuji, juga pada tanda asli
+ * sensor. Titik nol diberi toleransi zeroA agar derau saat diam tidak dianggap
+ * keluar rentang.
+ *
+ * @param {Array<{raw:number, ref:number, id?:any}>} points
+ */
+function r100Candidate(points, { model, externalOhm, version, inaSign = 1, method = 'multi_point', zeroA = 0.05, ...opts }) {
+  if (method === 'zero_offset') {
+    throw new CalibrationError('Model R100 memerlukan two_point atau multi_point.', 'UNKNOWN_METHOD');
+  }
+  const result = fit(points, method, opts);
+  const loopOhm = round((result.gain - 1) * model.r100Ohm - externalOhm, 6);
+  if (loopOhm < 0) {
+    throw new CalibrationError(`Gain ${result.gain.toFixed(5)} lebih kecil dari batas model R100 (` +
+      `${(1 + externalOhm / model.r100Ohm).toFixed(5)}). Periksa satuan, tanda arus, dan sambungan sense.`, 'MODEL_MISMATCH');
+  }
+  const refs = validPoints(points).map((p) => p.ref);
+  const tested = [stats.min(refs), stats.max(refs)];
+  const hasZero = refs.some((ref) => Math.abs(ref) <= zeroA);
+  if (hasZero) {
+    tested[0] = Math.min(tested[0], -zeroA);
+    tested[1] = Math.max(tested[1], zeroA);
+  }
+  return {
+    fit: result,
+    hasZero,
+    model: {
+      mode: 'PREVIEW', version, verified: false, r100Ohm: model.r100Ohm, loopOhm,
+      offsetA: round(-inaSign * result.offset / result.gain, 7),
+      gain: round(1 + (loopOhm + externalOhm) / model.r100Ohm, 6),
+      rangeA: tested.map((a) => round(inaSign * a, 3)).sort((a, b) => a - b)
+    }
+  };
+}
+
+module.exports = {
+  IDENTITY, METHODS, SANE_GAIN, CalibrationError, apply, fit, evaluate, r100Line, r100Candidate
+};
