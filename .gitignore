@@ -35,3 +35,6 @@ tests/.tmp/
 matlab/output/
 arduino/**/build/
 esp32/**/build/
+
+data/research/
+data/*.tmp
