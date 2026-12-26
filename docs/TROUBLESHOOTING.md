@@ -30,7 +30,8 @@ Angka yang tampil saat data basi adalah nilai terakhir, bukan kondisi sekarang. 
 | `[config] …` | Nilai pada `config/system.json` tidak sah atau saling bertentangan | Baca pesannya. Kembalikan nilai terakhir yang benar |
 | `Gagal membaca system.json: …` | Penulisan JSON salah, misalnya kurang koma | Perbaiki pada posisi yang disebutkan |
 | `Cannot find module …` | Paket belum terpasang | Jalankan `npm install` pada folder proyek |
-| `NODE_MODULE_VERSION` berbeda | Versi Node.js berubah setelah pemasangan | Jalankan `npm rebuild better-sqlite3`, atau hapus folder `node_modules` lalu `npm install` |
+| `node-gyp rebuild` atau `Could not find any Visual Studio installation` saat `npm install` | npm mencoba mengompilasi paket yang sebenarnya sudah membawa berkas biner. Biasanya karena berkas `.npmrc` proyek tidak ikut tersalin | Pastikan `.npmrc` berisi `ignore-scripts=true` ada di folder proyek, hapus folder `node_modules`, lalu ulangi `npm install` |
+| `Unsupported engine` atau galat saat memuat modul | Versi Node.js di bawah 22.12 | Pasang Node.js versi LTS terbaru, lalu ulangi `npm install` |
 | `npm.ps1 cannot be loaded` | PowerShell melarang skrip | Pakai `npm.cmd install` dan `npm.cmd start` |
 | `Skema lebih baru, migrasi dibatalkan` | Database sudah dipakai program yang lebih baru | Jalankan versi program terbaru |
 | `Ruang disk tidak cukup untuk cadangan database …` | Sisa disk kurang untuk cadangan migrasi | Kosongkan disk. Database tidak berubah |

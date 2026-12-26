@@ -48,6 +48,7 @@ Buka `http://localhost:3000`. Lencana kanan atas harus bertuliskan **Live · MQT
 
 - Hentikan server dengan `Ctrl+C`. Sesi yang masih berjalan akan ditutup dan disimpan.
 - Bila PowerShell menolak `npm`, gunakan `npm.cmd install` dan `npm.cmd start`.
+- Visual Studio tidak diperlukan. Berkas `.npmrc` mengatur agar npm memakai berkas biner bawaan paket.
 - Kesalahan lain dibahas pada [TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
 
 ### Mencoba tanpa perangkat

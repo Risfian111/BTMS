@@ -22,6 +22,7 @@ Cabang `revision/btms-r100-wirewound`. Skema database 5, format CSV `BTMS-4`, ve
 | CSV sesi tidak menulis semua sampel | Sekitar 20 % baris hilang | Setiap sampel yang diterima ditulis |
 | Keterangan CSV menyebut enam INA226 dan median arus | Metode pada berkas tidak sesuai perangkat | Keterangan mengikuti sensor dan konfigurasi yang dipakai |
 | Pesan ganda dan terlambat ikut diproses | Muatan dapat terhitung dua kali | Pesan ganda, mundur, dan basi dikenali lalu dicatat |
+| `npm install` mencoba mengompilasi SQLite | Pemasangan gagal pada laptop tanpa Visual Studio | Berkas `.npmrc` membuat npm memakai berkas biner bawaan paket |
 | Simulator menulis ke database pengujian | Data buatan tercampur dengan data perangkat | Penyimpanan simulator terpisah, dan data bertanda simulasi ditolak pada mode perangkat |
 
 ### Ditambahkan
