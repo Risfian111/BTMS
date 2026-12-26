@@ -8,8 +8,8 @@
     "processingVersion": "2.1.0",
     "schemaVersion": 3,
     "expectedFirmware": {
-      "mega": "BTMS_Mega_6NTC_CAN_Stable (REV2)",
-      "esp32": "BTMS_ESP32S3_CAN_MQTT_HMI_Lengkap (REV5)",
+      "mega": "Mega-REV5",
+      "esp32": "ESP32S3-REV8",
       "legacySerial": "1.3"
     }
   },
@@ -73,7 +73,17 @@
       "resistanceOhm": 0.00075
     },
     "comparisonMinCurrentA": 1,
-    "legacyPackKind": "RAW"
+    "legacyPackKind": "RAW",
+    "r100": {
+      "mode": "PREVIEW",
+      "version": "R100-REV4",
+      "verified": false,
+      "r100Ohm": 0.1,
+      "loopOhm": 0.057153,
+      "offsetA": -0.0054175,
+      "gain": 1.57903,
+      "rangeA": null
+    }
   },
   "integration": {
     "method": "trapezoid",

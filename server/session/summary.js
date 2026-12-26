@@ -109,7 +109,7 @@ class SessionSummary {
       this.count,
       Math.round(durationSec * 1000 / this.cfg.logging.intervalMs)
     );
-    const lost = linkStatus ? linkStatus.lostPackets : 0;
+    const lost = linkStatus?.lostPackets ?? 0;
     const round = (v, d) => (v === null || v === undefined ? null
       : Math.round(v * Math.pow(10, d)) / Math.pow(10, d));
 
@@ -131,7 +131,7 @@ class SessionSummary {
         expected,
         received: this.count,
         lost,
-        lossPct: round((lost / expected) * 100, 3),
+        lossPct: round((lost / Math.max(expected,this.count + lost)) * 100, 3),
         checksumErrors: linkStatus ? linkStatus.checksumErrors : null,
         malformed: linkStatus ? linkStatus.malformed : null
       },

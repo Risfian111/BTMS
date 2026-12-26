@@ -82,6 +82,18 @@ function validate(system, calibration) {
     fail(`current.inaShunt.resistanceOhm (${cur.inaShunt.resistanceOhm}) tidak sama dengan ` +
          `${cur.inaShunt.ratedVoltageMv} mV / ${cur.inaShunt.ratedCurrentA} A = ${expectedShunt}`);
 
+  const model = cur.r100;
+  if (!['RAW', 'PREVIEW', 'COMPENSATED'].includes(model.mode) ||
+      !['RAW','UNKNOWN'].includes(cur.legacyPackKind) || !model.version ||
+      !isNum(model.offsetA) || !isNum(model.gain) || !isNum(model.r100Ohm) ||
+      model.r100Ohm <= 0 || !isNum(model.loopOhm) || model.loopOhm < 0 ||
+      Math.abs(model.gain - (1 + (model.loopOhm + cur.inaShunt.resistanceOhm)/model.r100Ohm)) > 1e-6)
+    fail('Model kompensasi R100 tidak konsisten');
+  if (model.rangeA != null && (!Array.isArray(model.rangeA) || model.rangeA.length !== 2 ||
+      !model.rangeA.every(isNum) || model.rangeA[0] >= model.rangeA[1])) fail('Rentang kalibrasi tidak sah');
+  if (typeof model.verified !== 'boolean' || (model.mode === 'COMPENSATED' && !model.verified))
+    fail('Mode COMPENSATED memerlukan verifikasi independen');
+  if (!(cur.comparisonMinCurrentA > 0)) fail('Arus minimum pembanding harus positif');
   const integ = system.integration;
   if (!(integ.maxGapMs > integ.expectedIntervalMs))
     fail('integration.maxGapMs harus lebih besar dari expectedIntervalMs');

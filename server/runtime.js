@@ -3,7 +3,7 @@ const path = require('node:path');
 const root = path.resolve(__dirname, '..');
 
 function runtime(config, env = process.env) {
-  const sim = env.SIM === '1' || env.BTMS_MODE === 'simulator' || env.BTMS_SOURCE === 'sim';
+  const sim = env.SIM === '1' || env.BTMS_MODE === 'simulator' || env.BTMS_SOURCE?.toLowerCase() === 'sim';
   const source = sim ? 'sim' : (env.BTMS_SOURCE || 'mqtt').toLowerCase();
   if (!['sim','mqtt','serial'].includes(source)) throw new Error('BTMS_SOURCE tidak dikenal');
   const data = path.resolve(root, env.BTMS_DATA_DIR || 'data');

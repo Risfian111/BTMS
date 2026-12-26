@@ -78,7 +78,12 @@ class MqttTelemetryAdapter extends SessionEnergy {
     const temp = stats(cells, 'temperature');
     const mask = key => cells.reduce((m,c,i) => c[key] ? m | (1<<i) : m, 0);
     const { raw, compensated, bms, selected, method } = current;
-    const energy = this.update(measured, current, voltageIna, cellSumBms, method);
+    const energy = this.update(measured, current.signKnown ? current : {}, voltageIna, cellSumBms, method);
+    const validity = {
+      valid_ina_current:raw !== null, valid_compensated_current:compensated !== null, valid_bms_current:bms !== null,
+      valid_pack_voltage:voltageIna !== null, valid_shunt_voltage:s.pack.shuntMv !== null,
+      valid_temperature_mask:mask('temperatureValid'), valid_cell_voltage_mask:mask('voltageValid')
+    };
     const start = this.metadata?.initialSocPct;
     const soc = Number.isFinite(start) && energy?.ahNet != null
       ? Math.max(0, Math.min(100, start - 100 * energy.ahNet / cfg.battery.effectiveCapacityAh)) : null;
@@ -88,7 +93,10 @@ class MqttTelemetryAdapter extends SessionEnergy {
       schemaVersion:p.schema_version ?? 1, tArduino:s.uptimeMs, tServerMs:receivedAt, measurementMs:measured,
       canConnected:s.canConnected, canBusOff:p.can_bus_off === true ? true : p.can_bus_off === false ? false : null,
       alarmBits:s.bms.alarmBits, alarmValid:s.bms.alarmValid, warnings:s.warnings,
-      flags:s.flags, cells, current, energy,
+      flags:s.flags, cells, current, energy, validity,
+      ina_current_raw_signed_a:raw, ina_current_compensated_signed_a:compensated,
+      bms_current_raw_signed_a:current.signedBms, ina_current_normalized_a:current.ina,
+      bms_current_normalized_a:bms, current_magnitude_a:current.magnitude, current_direction:current.direction,
       pack:{
         voltage, voltageSource, voltageIna, cellSumBms, current:selected, currentSpread:null,
         deltaV:voltageIna !== null && cellSumBms !== null ? Math.abs(voltageIna-cellSumBms) : null,
