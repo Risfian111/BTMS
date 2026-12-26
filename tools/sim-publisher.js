@@ -229,7 +229,7 @@ async function run(opts, deps = {}) {
       clientId: `${cfg.mqtt.clientIdPrefix}-simpub-${crypto.randomBytes(4).toString('hex')}`,
       clean: true,
       connectTimeout: cfg.mqtt.connectTimeoutMs,
-      reconnectPeriod: cfg.mqtt.reconnectMinMs
+      reconnectPeriod: cfg.mqtt.reconnectPeriodMs
     });
     try {
       await waitForConnect(client, cfg.mqtt.connectTimeoutMs);

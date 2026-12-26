@@ -58,8 +58,8 @@ class MqttLink extends EventEmitter {
       // Broker memutus klien lama bila ID yang sama tersambung lagi, jadi ID bawaan dibuat unik.
       clientId: this.cfg.clientId || `${this.cfg.clientIdPrefix || 'btms-dashboard'}-${randomUUID().slice(0, 8)}`,
       clean: true,
-      connectTimeout: 10000,
-      reconnectPeriod: 3000,
+      connectTimeout: this.cfg.connectTimeoutMs,
+      reconnectPeriod: this.cfg.reconnectPeriodMs,
       ...(this.cfg.username ? { username: this.cfg.username } : {}),
       ...(this.cfg.password ? { password: this.cfg.password } : {})
     });
