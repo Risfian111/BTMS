@@ -15,7 +15,8 @@ const { ProtectionEngine } = require('../server/pipeline/protect');
 const { MqttLink, publicBrokerUrl, usesTls } = require('../server/mqtt/link');
 
 const debounce = config.protection.debounceSamples;
-const adapter = new MqttTelemetryAdapter(config);
+// Adapter baru untuk setiap uji: riwayat sensor dari uji lain tidak ikut terbawa.
+let adapter = null;
 let seq = 0;
 
 function sample(overrides = {}) {
@@ -39,6 +40,8 @@ function sample(overrides = {}) {
 
 let passed = 0;
 function test(name, fn) {
+  adapter = new MqttTelemetryAdapter(config);
+  seq = 0;
   fn();
   passed++;
   console.log(`  ok  ${name}`);
@@ -137,8 +140,12 @@ test('ALARM tidak "pulih" hanya karena data hilang', () => {
   assert.equal(s.parameters.ot.state, 'ALARM');
   assert.equal(s.parameters.ot.hasData, false);
   assert.equal(s.overall, 'ALARM');
-  // Pulih hanya setelah sampel valid di bawah ambang sebanyak clearDebounce.
-  for (let i = 0; i < config.protection.clearDebounceSamples; i++) s = p.evaluate(sample());
+  // Sensor harus wajar berturut-turut lebih dulu, baru suhu di bawah batas dihitung sebagai pulih.
+  const recovery = config.temperature.fault.singleRecoverySamples + config.protection.clearDebounceSamples - 1;
+  for (let i = 1; i <= recovery; i++) {
+    s = p.evaluate(sample());
+    assert.equal(s.parameters.ot.state === 'ALARM', i < recovery);
+  }
   assert.equal(s.parameters.ot.state, 'NORMAL');
   assert.equal(s.closedEvents.filter(e=>e.parameter==='ot').length, 1);
 });

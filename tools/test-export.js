@@ -314,7 +314,10 @@ function columnValues(ws, header) {
       assert.equal(rows.length, 701);
       const col = (h) => rows[0].indexOf(h);
       assert.equal(rows[1][col('perangkat')], "'=ESP_B");
-      assert.equal(rows[1][col('current_A')], '-8.8');
+      // Tanda asli dipertahankan di kolom mentah; current_A = kanal utama (INA226 EST).
+      assert.equal(rows[1][col('ina_current_raw_signed_a')], '-8.8');
+      assert.ok(Math.abs(Number(rows[1][col('current_A')]) - (-8.8 + 0.0054175) * 1.57903) < 1e-9);
+      assert.equal(rows[1][col('current_method')], 'INA_EST');
       assert.match(rows[1][col('waktu_lokal')], /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
     });
 

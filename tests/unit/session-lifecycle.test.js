@@ -64,7 +64,7 @@ function fixture(t) {
       cell_voltages: Array(6).fill(3.2), temperatures_c: Array(6).fill(28),
       cell_voltage_valid: true, temperature_valid: Array(6).fill(true),
       total_cell_voltage: 19.2, pack_voltage_v: 19.2, pack_current_a: 10, pack_power_w: 192,
-      shunt_voltage_mv: 7.5, ina_current_raw_a: 10, bms_current_a: -10,
+      shunt_voltage_mv: 7.5, ina_current_raw_a: 10, bms_current_a: -15.8,
       bms_current_valid: true, ina_pack_valid: true, ina_shunt_valid: true, can_connected: true
     };
     const d = dataSource.adapt(payload, sessions.active.startedMs + uptime);
@@ -95,8 +95,14 @@ test('dua klien: start/stop tunggal, integrasi, CSV tanpa throttle, akhir sesi t
   assert.equal(summary.samples.lost, 1);
   assert.equal(summary.samples.malformed, 0);
   assert.equal(summary.samples.received, 3);
-  assert.ok(Math.abs(summary.energy.ah - 10 / 3600) < 1e-9);
-  assert.ok(Math.abs(summary.energy.wh - 192 / 3600) < 1e-9);
+  // Nilai utama memakai INA226 EST; kanal mentah dan JK BMS tetap terpisah.
+  const est = (10 + 0.0054175) * 1.57903;
+  assert.ok(Math.abs(summary.energy.ah - est / 3600) < 1e-9);
+  assert.ok(Math.abs(summary.energy.wh - est * 19.2 / 3600) < 1e-9);
+  assert.ok(Math.abs(summary.integration.raw.ahDischarge - 10 / 3600) < 1e-9);
+  assert.ok(Math.abs(summary.integration.bms.ahDischarge - 15.8 / 3600) < 1e-9);
+  assert.equal(summary.current.inaRaw.avg, 10);
+  assert.equal(summary.sensors.length, 6);
   assert.equal(summary.energy.ah, latest.energy.ahDischarge);
   assert.equal(a('session:stop').code, 'NO_SESSION');
   assert.equal(dataSource.snapshot().whDischarge, summary.energy.wh);

@@ -25,6 +25,8 @@ const frame = (k,more={}) => ({
   ntc_valid_mask:63,alarm_valid:true,alarm_bits:0,...more
 });
 const one = (more, c=cfg) => new MqttTelemetryAdapter(c).adapt(frame(1,more),1000);
+const est = mv => (mv/0.75+0.0054175)*1.579030;
+const RAW = config.validateOverrides({current:{inaHeadline:'raw'}});
 const baseMeta = {wirewoundCount:2,cellSpacingMm:19,workingFluid:'ASE',repetition:1};
 
 for (const amps of [10,8.8,0,-10]) {
@@ -54,8 +56,15 @@ test('REV7 memakai shunt mV untuk EST dan memisahkan dua tanda asli',()=>{
   near(t.current.compensated,(4.67/0.75+0.0054175)*1.579030);
   assert.equal(t.current.calibration.status,'UNVERIFIED');
   assert.equal(t.current.calibration.source,'SHUNT_MV');
-  assert.equal(t.pack.current,6.23);
-  near(t.current.cRate,6.23/22);
+  // Kartu utama = INA226 EST, sama dengan AC01 di HMI, tetap berlabel belum terverifikasi.
+  assert.equal(t.current.method,'INA_EST');
+  near(t.pack.current,est(4.67));
+  near(t.current.cRate,est(4.67)/22);
+  near(t.current.rawPowerW,6.23*19.2);
+  const raw=one({},RAW);
+  assert.equal(raw.current.method,'INA_RAW');
+  assert.equal(raw.pack.current,6.23);
+  near(raw.current.compensated,est(4.67));
   assert.equal(t.validMask.current,7);
   assert.equal(t.current.direction,'DISCHARGING');
   assert.equal(one({pack_current_a:-1,bms_current_a:1,shunt_voltage_mv:-0.75}).current.direction,'CHARGING');
@@ -74,12 +83,21 @@ test('skema 2 memprioritaskan nilai eksplisit berversi, tanpa koreksi ganda',()=
   assert.equal(t.current.compensated,9.69);
   assert.equal(t.current.calibration.source,'FIRMWARE');
   assert.equal(t.current.raw,6.23);
-  const unknown=one({...fields,ina_current_raw_a:null,ina_shunt_valid:false,calibration_version:null});
+  // Nilai kompensasi tanpa versi kalibrasi tidak dipakai dan mode tidak ditebak dari besarnya.
+  const missing={...fields,ina_current_raw_a:null,calibration_version:null};
+  const invalid=one({...missing,ina_shunt_valid:false});
+  assert.equal(invalid.current.compensated,null);
+  assert.equal(invalid.current.raw,null);
+  assert.equal(invalid.current.calibration.status,'INVALID');
+  const unknown=one({...missing,ina_shunt_valid:undefined,shunt_voltage_mv:undefined});
   assert.equal(unknown.current.compensated,null);
   assert.equal(unknown.current.raw,null);
   assert.equal(unknown.current.calibration.status,'UNKNOWN');
+  assert.equal(unknown.pack.current,null);
   const raw=one(fields,config.validateOverrides({current:{r100:{mode:'RAW'}}}));
   assert.equal(raw.current.compensated,null);
+  assert.equal(raw.pack.current,6.23);
+  assert.equal(raw.current.calibration.source,'DISABLED');
   const verified=config.validateOverrides({current:{r100:{mode:'COMPENSATED',verified:true,rangeA:[-10,10]}}});
   near(one({...fields,calibration_verified:true},verified).pack.current,9.69);
   const outside=one({...fields,calibration_verified:true,ina_current_compensated_a:15},verified);
@@ -90,14 +108,19 @@ test('skema 2 memprioritaskan nilai eksplisit berversi, tanpa koreksi ganda',()=
 
 test('rentang shunt, int16, kanal tambahan 0x108 dan mask parsial',()=>{
   assert.equal(one({shunt_voltage_mv:76}).pack.shuntVoltageMv,null);
-  assert.equal(one({pack_current_a:32.768}).pack.current,null);
-  assert.equal(one({pack_current_a:-32.768}).pack.current,-32.768);
-  assert.equal(one({pack_current_a:-32.769}).pack.current,null);
+  assert.equal(one({pack_current_a:32.768,ina_shunt_valid:false}).current.raw,null);
+  assert.equal(one({pack_current_a:-32.768,ina_shunt_valid:false,bms_current_a:50}).current.raw,-32.768);
+  assert.equal(one({pack_current_a:-32.769,ina_shunt_valid:false}).current.raw,null);
+  // Shunt 0x104 tetap sah saat 0x103 di luar int16, sehingga arus tidak dipotong maupun dinolkan.
+  const over=one({ina_pack_valid:false,pack_current_a:0,shunt_voltage_mv:26.18,bms_current_a:-55});
+  assert.equal(over.current.overflow,true);
+  near(over.current.raw,26.18/0.75);
+  near(over.current.compensated,est(26.18));
   const wide=one({schema_version:2,pack_current_a:null,ina_pack_valid:false,pack_voltage_valid:true,
     ina_current_raw_a:34.909,ina_raw_valid:true,can_current_out_of_range:true,shunt_voltage_mv:26.18,
     cell_voltage_valid:false,cell_voltage_valid_mask:7});
-  assert.equal(wide.pack.current,34.909);
-  near(wide.pack.power,34.909*19.2);
+  assert.equal(wide.current.raw,34.909);
+  near(wide.pack.power,est(26.18)*19.2);
   assert.equal(wide.validMask.cell,7);
   assert.equal(wide.pack.cellSumBms,null);
   assert.ok(wide.warnings.some(w=>w.code==='can_current_out_of_range'));
@@ -116,10 +139,11 @@ test('timestamp mundur, duplikat, stale, rollover, gap dan interval invalid',()=
   tick(255);
   assert.equal(tick(255),null);
   const t=tick(256);
-  near(t.energy.ahDischarge,6.23*2/3600);
+  near(t.energy.raw.ahDischarge,6.23*2/3600);
+  near(t.energy.ahDischarge,est(4.67)*2/3600);
   assert.ok(t.pack.socIndicative < 80);
   assert.equal(tick(257,{measurement_timestamp:253000}),null);
-  const bad=tick(258,{ina_pack_valid:false});
+  const bad=tick(258,{ina_pack_valid:false,ina_shunt_valid:false});
   assert.equal(bad.pack.current,null);
   assert.equal(tick(259,{measurement_timestamp:240000}),null);
   tick(260);
@@ -147,19 +171,28 @@ test('spike TT01 tetap terlihat dan alarm panas langsung, tanpa mengganti suhu',
       assert.equal(status.parameters.ot.state,'ALARM');
       assert.equal(t.validity.valid_temperature_mask,62);
     }
-    if(k===7) assert.equal(status.parameters.ot.state,'ALARM');
+    // Setelah lima pembacaan tidak wajar kanal terkunci sebagai gangguan sensor.
+    if(k===5) {
+      assert.equal(c.temperatureStatus,'SENSOR_FAULT');
+      assert.ok(status.newEvents.some(e=>e.parameter==='ntc1' && e.type==='FAULT'));
+    }
+    assert.ok(t.cells.slice(1).every(x=>x.temperatureValid),'sensor lain tidak ikut ditolak');
   });
-  assert.ok(t.cells[0].recovered);
-  assert.ok(t.cells[0].invalidCount>=7);
+  // Dua pembacaan wajar belum cukup untuk memulihkan kanal yang terkunci.
+  assert.equal(t.cells[0].temperature,null);
+  for(let k=10;k<80;k++) t=a.adapt(frame(k,{temperatures_c:[33,32,33,34,36,37]}),k*1000);
+  assert.equal(t.cells[0].temperature,33);
+  assert.equal(t.cells[0].temperatureStatus,'NORMAL');
   assert.equal(one({ntc_adc_raw:[1023]}).cells[0].temperature,null);
   assert.equal(one({ntc_valid_mask:62}).cells[0].temperatureStatus,'SENSOR_FAULT');
 });
 
 test('tegangan individual, sag dan recovery di sisi pergantian beban',()=>{
   const a=new MqttTelemetryAdapter(cfg);
-  const first=a.adapt(frame(0,{pack_current_a:0}),0);
+  const idle={pack_current_a:0,shunt_voltage_mv:0,bms_current_a:0};
+  const first=a.adapt(frame(0,idle),0);
   const on=a.adapt(frame(1,{cell_voltages:Array(6).fill(3.1)}),1000);
-  const off=a.adapt(frame(2,{pack_current_a:0}),2000);
+  const off=a.adapt(frame(2,idle),2000);
   near(first.voltage.std,Math.sqrt(0.0008/6));
   near(first.pack.cellSumBms,19.2);
   near(first.voltage.delta,0.04);
@@ -191,7 +224,7 @@ test('2/4/6 wirewound, kapasitas berbeda, preflight tanpa mengubah ambang',()=>{
       assert.ok(l.warnings.includes(w));
   }
   const custom=config.validateOverrides({battery:{effectiveCapacityAh:25}});
-  near(one({},custom).current.cRate,6.23/25);
+  near(one({},custom).current.cRate,est(4.67)/25);
   assert.equal(custom.battery.nominalCapacityAh,30);
   assert.throws(()=>metadata({...baseMeta,wirewoundCount:7},cfg));
 });
@@ -204,7 +237,7 @@ test('isolasi path simulator, larangan publish ke hardware, tanpa HMI',()=>{
   assert.throws(()=>runtime(cfg,{SIM:'1',BTMS_SIM_DB_PATH:live.dbPath}));
   assert.throws(()=>createMqttSink({client:{publish(){}},topic:cfg.mqtt.topic}));
   assert.throws(()=>one({simulated:true}));
-  assert.equal(one().pack.current,6.23);
+  near(one().pack.current,est(4.67));
 });
 
 test('migrasi v2, cadangan, pemulihan setelah crash, dan pelestarian payload mentah',t=>{

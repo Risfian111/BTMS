@@ -5,6 +5,10 @@ const config = require('../config').get();
 const { MqttTelemetryAdapter, MqttTelemetryError } = require('../server/mqtt/telemetry');
 const { MqttLink } = require('../server/mqtt/link');
 
+const near = (a, b, tolerance = 1e-9) => assert.ok(Number.isFinite(a) && Math.abs(a - b) < tolerance, `${a} != ${b}`);
+/** INA226 EST dari tegangan shunt, model REV7. */
+const est = (mv) => (mv / 0.75 + 0.0054175) * 1.57903;
+
 const adapter = new MqttTelemetryAdapter(config);
 const payload = {
   device_id: 'BTMS_ESP32S3',
@@ -16,8 +20,8 @@ const payload = {
   pack_voltage_v: 19.83,
   pack_current_a: 8.8,
   pack_power_w: 174.2,
-  bms_current_a: 8.7,
-  shunt_voltage_mv: 2.4,
+  bms_current_a: -13.9,
+  shunt_voltage_mv: 6.6,
   ina_pack_valid: true,
   ina_shunt_valid: true,
   ina_valid: true,
@@ -45,12 +49,16 @@ assert.equal(sample.temp.minSensor, 1);
 assert.equal(sample.temp.max, 24.7);
 assert.equal(sample.temp.maxSensor, 4);
 assert.equal(sample.validMask.temp, 0x3B);
-assert.equal(sample.pack.current, 8.8);
+assert.equal(sample.current.raw, 8.8);
+near(sample.current.compensated, est(6.6));
+near(sample.pack.current, est(6.6));
+assert.equal(sample.current.direction, 'DISCHARGING');
 assert.equal(sample.pack.inaPackValid, true);
 assert.equal(sample.pack.voltageSource, 'ina_pack');
-assert.equal(sample.pack.shuntVoltageMv, 2.4);
+assert.equal(sample.pack.shuntVoltageMv, 6.6);
 assert.equal(sample.pack.shuntValid, true);
-assert.equal(sample.bms.current, 8.7);
+assert.equal(sample.bms.current, -13.9);
+assert.equal(sample.current.bms, 13.9);
 assert.equal(sample.alarmBits, 5);
 assert.equal(sample.bms.alarmBits, 5);
 assert.equal(sample.bms.statusBits, null);
@@ -60,9 +68,17 @@ assert.equal(new MqttTelemetryAdapter(config).adapt({ ...payload, alarm_bits: 0x
 const packInvalid = new MqttTelemetryAdapter(config).adapt({ ...payload, ina_pack_valid: false }, 1100);
 assert.equal(packInvalid.pack.voltage, 19.83);
 assert.equal(packInvalid.pack.voltageSource, 'cell_sum');
-assert.equal(packInvalid.pack.current, null);
+// 0x103 tidak valid, 0x104 tetap sah: arus diambil dari shunt dan ditandai.
+near(packInvalid.current.raw, 8.8);
+assert.equal(packInvalid.current.rawSource, 'SHUNT_MV');
+assert.ok(packInvalid.warnings.some((w) => w.code === 'ina_pack_frame_invalid'));
+assert.equal(packInvalid.pack.power, null);
 assert.equal(packInvalid.pack.valid, false);
-assert.equal(packInvalid.pack.shuntVoltageMv, 2.4);
+assert.equal(packInvalid.pack.shuntVoltageMv, 6.6);
+const inaInvalid = new MqttTelemetryAdapter(config).adapt({ ...payload, ina_pack_valid: false, ina_shunt_valid: false }, 1100);
+assert.equal(inaInvalid.pack.current, null);
+assert.equal(inaInvalid.current.raw, null);
+assert.equal(inaInvalid.current.calibration.status, 'INVALID');
 assert.equal(packInvalid.pack.shuntValid, true);
 
 const packZero = new MqttTelemetryAdapter(config).adapt({ ...payload, pack_voltage_v: 0 }, 1150);
@@ -77,8 +93,11 @@ assert.equal(shuntInvalid.pack.shuntValid, false);
 adapter.startSession();
 adapter.adapt({ ...payload, seq:8, uptime_ms:2000 }, 2000);
 const integrated = adapter.adapt({ ...payload, seq:12, uptime_ms:5600 }, 5600);
-assert.equal(integrated.pack.ahSession, 0.0088);
-assert.ok(Math.abs(integrated.pack.whSession - 19.83*8.8/1000) < 1e-10);
+near(integrated.energy.raw.ahDischarge, 0.0088);
+near(integrated.energy.raw.whDischarge, 19.83 * 8.8 / 1000);
+near(integrated.pack.ahSession, est(6.6) / 1000);
+near(integrated.pack.whSession, 19.83 * est(6.6) / 1000);
+near(integrated.energy.bms.ahDischarge, 0.0139);
 assert.equal(integrated.pack.socIndicative, null);
 
 const invalid = new MqttTelemetryAdapter(config).adapt({ ...payload, cell_voltage_valid: false }, 5600);

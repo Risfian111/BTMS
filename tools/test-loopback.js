@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const net = require('node:net');
+const http = require('node:http');
 const { once } = require('node:events');
 const { setTimeout: delay } = require('node:timers/promises');
 const { spawn } = require('node:child_process');
@@ -90,26 +91,45 @@ async function main() {
     publisher.publish(frame(255,4250));
     publisher.publish(frame(255,4250));
     await until(()=>samples.length===2);
+    // Broker terputus. Perangkat tetap mengukur 9 detik, tetapi 8 pesan QoS 0 hilang.
     publisher.client.destroy();
     await until(()=>connections===2);
     publisher.publish(frame(255,4250));
-    publisher.publish(frame(0,7300));
+    publisher.publish(frame(8,13250));
     await until(()=>samples.length===3);
     await delay(270);
-    publisher.publish(frame(1,7550));
+    publisher.publish(frame(9,13500));
     await until(()=>samples.length===4);
+    publisher.publish('{"seq":');
     assert.equal(samples[3].link.duplicates,2);
+    assert.equal(samples[3].link.lostPackets,8);
+    // Halaman web dari situs lain ditolak, klien tanpa Origin diterima.
+    const status = (headers) => new Promise((resolve,reject) => http.get(base+'/api/health',{headers},res=>{res.resume();resolve(res.statusCode);}).on('error',reject));
+    assert.equal(await status({}),200);
+    assert.equal(await status({Origin:base}),200);
+    assert.equal(await status({Origin:'http://situs-lain.example'}),403);
+    const foreign = io(base,{transports:['websocket'],extraHeaders:{Origin:'http://situs-lain.example'},reconnection:false});
+    await once(foreign,'connect_error');
+    foreign.disconnect();
     const stop = await action('session:stop',{id:'S01'});
     assert.equal(stop.ok,true,stop.error);
     const energy = stop.summary.integration;
-    assert.ok(energy.quality.missingDurationS > 2);
-    assert.ok(Math.abs(energy.quality.integratedDurationS-0.5)<0.08);
+    // Celah 9 detik tidak dijembatani. Waktunya memakai uptime perangkat, bukan waktu terima.
+    assert.equal(energy.quality.missingDurationS,9);
+    assert.equal(energy.quality.integratedDurationS,0.5);
+    assert.equal(energy.quality.complete,false);
     assert.ok(Math.abs(energy.whDischarge-19.2*energy.ahDischarge)<1e-9);
+    assert.ok(Math.abs(energy.raw.ahDischarge-10*0.5/3600)<1e-9);
     const db = new Database(databasePath,{readonly:true});
     try {
       const raw = db.prepare('SELECT payload FROM raw_frames ORDER BY sample_id').pluck().all();
-      assert.deepEqual(raw,[frame(254,4000),frame(255,4250),frame(0,7300),frame(1,7550)]);
-      assert.equal(db.prepare('SELECT COUNT(*) FROM v_research WHERE ina_est_a IS NOT NULL').pluck().get(),4);
+      assert.deepEqual(raw,[frame(254,4000),frame(255,4250),frame(8,13250),frame(9,13500)]);
+      assert.equal(db.prepare('SELECT COUNT(*) FROM v_measurements WHERE ina_est_norm_a IS NOT NULL').pluck().get(),4);
+      // Duplikat cukup dihitung, payload rusak disimpan beserta alasannya.
+      const rejects = db.prepare('SELECT code,payload,session_id FROM ingest_rejects').all();
+      assert.equal(rejects.length,1);
+      assert.equal(rejects[0].payload,'{"seq":');
+      assert.equal(rejects[0].session_id,'S01');
       assert.equal(db.prepare('SELECT wh FROM test_sessions').pluck().get(),energy.whDischarge);
     } finally { db.close(); }
     const q = await (await fetch(base+'/api/sessions/S01/quality')).json();
