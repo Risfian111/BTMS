@@ -1,25 +1,39 @@
 'use strict';
 
 /**
- * Penyimpanan SQLite (skema versi 2, lihat schema.sql).
+ * Penyimpanan SQLite. Skema dasar ada di schema.sql, tambahannya di
+ * migrations/004 dan 005.
  *
- * Setiap sampel dipecah menjadi kolom angka (telemetry_samples), pembacaan
- * per sel (cell_readings), dan frame mentah (raw_frames). Sesi uji dan event
- * proteksi ditulis saat terjadi, bukan hanya saat server dimatikan.
+ * Setiap sampel dipecah menjadi ringkasan (telemetry_samples), pengukuran
+ * tiga kanal arus (measurement_samples), pembacaan per sel (cell_readings),
+ * dan payload asli (raw_frames). Sesi dan event ditulis saat terjadi, bukan
+ * hanya saat server dimatikan.
  *
- * Database versi 1 (JSON per baris) dimigrasikan otomatis saat pertama kali
- * dibuka; file lama disimpan utuh sebagai cadangan (lihat migrate-v1.js).
+ * Database lama dimigrasikan sekali saat dibuka. Cadangan utuh dibuat lebih
+ * dulu dan baris lama tidak diubah (lihat docs/DATABASE_MIGRATION.md).
  */
 
 const fs = require('fs');
 const path = require('path');
 const Database = require('better-sqlite3');
 const { needsMigration, migrateV1 } = require('./migrate-v1');
+const log = require('../util/logger');
 
-const SCHEMA_VERSION = 4;
-const MIGRATION = fs.readFileSync(path.resolve(__dirname, '../../migrations/004_research.sql'), 'utf8');
-const { randomUUID } = require('node:crypto');
+const { FIELDS, CELL_FIELDS, read, write } = require('./measurement-columns');
+const { WARNING_CODES, REJECT_DESCRIPTIONS } = require('../ingest/errors');
+
+const SCHEMA_VERSION = 5;
+const MIGRATIONS = path.resolve(__dirname, '../../migrations');
+/** Ruang tambahan untuk WAL selama skema diubah. */
+const MIGRATION_RESERVE_BYTES = 128 * 1048576;
+/** Langkah migrasi berurutan. Setiap langkah hanya menambah dan aman diulang. */
+const STEPS = [
+  { version: 4, up: (db) => db.exec(fs.readFileSync(path.join(MIGRATIONS, '004_research.sql'), 'utf8')) },
+  { version: 5, up: (db) => require('../../migrations/005_measurements').up(db) }
+];
 const SCHEMA_SQL = fs.readFileSync(path.join(__dirname, 'schema.sql'), 'utf8');
+const MEASUREMENT_SELECT = FIELDS.map((f) => `m.${f.column} AS m_${f.column}`).join(', ');
+const CALIBRATION_KEYS = ['mode', 'version', 'source', 'status', 'gain', 'offset_a', 'verified', 'device_mode'];
 
 const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 const int = (v) => (Number.isInteger(v) ? v : null);
@@ -69,8 +83,27 @@ function sampleColumns(t, status) {
     status: status?.overall ?? t.status?.overall ?? null,
     bms_tripped: (status?.bmsTripped ?? t.status?.bmsTripped) ? 1 : 0,
     alarm_bits: int(t.alarmBits),
-    valid: pack.valid === false ? 0 : 1
+    valid: pack.valid === false ? 0 : 1,
+    current_method: t.current?.method ?? null
   };
+}
+
+/** Nama cadangan yang mudah dikenali, mis. btms.v2-backup-20261226T140501.sqlite. */
+function backupName(file, version) {
+  const stem = file.replace(/\.sqlite$/i, '');
+  const stamp = new Date().toISOString().replace(/[-:]/g, '').slice(0, 15);
+  for (let n = 1; ; n++) {
+    const name = `${stem}.v${version}-backup-${stamp}${n > 1 ? '-' + n : ''}.sqlite`;
+    if (!fs.existsSync(name)) return name;
+  }
+}
+
+/** Ruang kosong pada disk yang memuat berkas, atau null bila tidak dapat dibaca. */
+function freeBytes(file) {
+  try {
+    const { bavail, bsize } = fs.statfsSync(path.dirname(file));
+    return bavail * bsize;
+  } catch { return null; }
 }
 
 /** Teks frame mentah. Buffer MQTT -> utf8; frame serial -> apa adanya. */
@@ -105,6 +138,9 @@ class TelemetryDatabase {
     this.db.pragma('foreign_keys = ON');
     this._prepare();
     this.knownSessions = new Set(this.db.prepare('SELECT session_id FROM test_sessions').pluck().all());
+    // Format snapshot JSON hanya dipakai versi pengembangan sebelum skema v5.
+    this.hasSnapshots = Boolean(this.db.prepare(
+      "SELECT 1 FROM sqlite_master WHERE type='table' AND name='research_samples'").get());
   }
 
   _createSchema(db) {
@@ -112,22 +148,41 @@ class TelemetryDatabase {
     if (version > SCHEMA_VERSION) throw new Error('Skema lebih baru, migrasi dibatalkan');
     if (version === SCHEMA_VERSION) return;
     const exists = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='telemetry_samples'").get();
-    if (exists) {
-      // VACUUM INTO mencakup transaksi WAL yang sudah commit.
-      const dest = this.filePath + '.v' + version + '-' + randomUUID() + '.sqlite';
-      db.prepare('VACUUM INTO ?').run(dest);
-      const backup = new Database(dest, { readonly:true });
-      try {
-        if (backup.pragma('quick_check', {simple:true}) !== 'ok') throw new Error('Cadangan gagal diverifikasi');
-      } finally { backup.close(); }
-      this.backupPath = dest;
-    }
+    if (exists) this.backupPath = this._backup(db, version);
     db.transaction(() => {
       if (!exists) db.exec(SCHEMA_SQL);
-      db.exec(MIGRATION);
+      for (const step of STEPS) if (step.version > version) step.up(db);
       if (db.pragma('foreign_key_check').length) throw new Error('Relasi database tidak konsisten');
       db.pragma('user_version = ' + SCHEMA_VERSION);
     }).immediate();
+    if (exists) log.info('database', `skema v${version} -> v${SCHEMA_VERSION}, cadangan: ${this.backupPath}`);
+  }
+
+  /** Salinan utuh sebelum skema berubah. VACUUM INTO mencakup isi WAL yang sudah commit. */
+  _backup(db, version) {
+    const count = (d) => d.prepare('SELECT COUNT(*) FROM telemetry_samples').pluck().get();
+    const dest = backupName(this.filePath, version);
+    const size = db.pragma('page_count', { simple: true }) * db.pragma('page_size', { simple: true });
+    const free = freeBytes(this.filePath);
+    const mb = (bytes) => Math.ceil(bytes / 1048576) + ' MB';
+    if (free !== null && free < size + MIGRATION_RESERVE_BYTES) {
+      throw new Error(`Ruang disk tidak cukup untuk cadangan database (perlu ${mb(size + MIGRATION_RESERVE_BYTES)}, tersedia ${mb(free)}). Migrasi dibatalkan, database tidak berubah.`);
+    }
+    log.info('database', `skema v${version} terdeteksi, membuat cadangan ${path.basename(dest)} (${mb(size)})`);
+    try {
+      db.prepare('VACUUM INTO ?').run(dest);
+      const copy = new Database(dest, { readonly: true });
+      try {
+        if (copy.pragma('quick_check', { simple: true }) !== 'ok' || count(copy) !== count(db)) {
+          throw new Error('Cadangan gagal diverifikasi, migrasi dibatalkan');
+        }
+      } finally { copy.close(); }
+    } catch (err) {
+      // Berkas ini baru dibuat di atas, bukan cadangan lama.
+      fs.rmSync(dest, { force: true });
+      throw err;
+    }
+    return dest;
   }
 
   /** Penulis sampel (dipakai runtime dan migrasi supaya pemetaannya satu). */
@@ -146,20 +201,25 @@ class TelemetryDatabase {
         pack_voltage, pack_current, pack_power, current_spread, soc_pct, ah_session, wh_session,
         cell_v_min, cell_v_min_idx, cell_v_max, cell_v_max_idx, cell_v_delta,
         temp_min, temp_min_idx, temp_max, temp_max_idx, temp_avg,
-        status, bms_tripped, alarm_bits, valid
+        status, bms_tripped, alarm_bits, valid, current_method
       ) VALUES (
         @sample_id, @ts_ms, @device_id, @session_id, @seq, @uptime_ms,
         @pack_voltage, @pack_current, @pack_power, @current_spread, @soc_pct, @ah_session, @wh_session,
         @cell_v_min, @cell_v_min_idx, @cell_v_max, @cell_v_max_idx, @cell_v_delta,
         @temp_min, @temp_min_idx, @temp_max, @temp_max_idx, @temp_avg,
-        @status, @bms_tripped, @alarm_bits, @valid
+        @status, @bms_tripped, @alarm_bits, @valid, @current_method
       )
     `);
+    const extra = CELL_FIELDS.map((f) => f.column);
     const insertCell = db.prepare(`
-      INSERT INTO cell_readings (sample_id, cell_index, voltage, voltage_valid, temperature, temperature_valid, bms_voltage)
-      VALUES (?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO cell_readings (
+        sample_id, cell_index, voltage, voltage_valid, temperature, temperature_valid, bms_voltage, ${extra.join(', ')}
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ${extra.map(() => '?').join(', ')})
     `);
-    const insertResearch = db.prepare('INSERT INTO research_samples VALUES (?,?,?,?)');
+    const names = ['sample_id', 'calibration_id', 'warnings', ...FIELDS.map((f) => f.column)];
+    const insertMeasurement = db.prepare(
+      `INSERT INTO measurement_samples (${names.join(', ')}) VALUES (${names.map(() => '?').join(', ')})`);
+    const calibrationId = this._calibrationLookup(db);
     const insertRaw = db.prepare('INSERT INTO raw_frames (sample_id, payload) VALUES (?, ?)');
 
     return ({ sampleId = null, telemetry, status = null, sessionId = null, raw = null }) => {
@@ -175,16 +235,33 @@ class TelemetryDatabase {
       for (const c of telemetry.cells || []) {
         if (!Number.isInteger(c.index)) continue;
         insertCell.run(id, c.index, num(c.voltage), bool(c.voltageValid), num(c.temperature),
-          bool(c.temperatureValid), num(c.bmsVoltage));
+          bool(c.temperatureValid), num(c.bmsVoltage), ...read(c, CELL_FIELDS));
       }
       const text = raw == null ? null : rawText(raw);
       if (text) insertRaw.run(id, text);
-      if (telemetry.current && sampleId === null) {
-        const { newEvents, closedEvents, ...protection } = status || {};
-        insertResearch.run(id, telemetry.measurementMs ?? cols.ts_ms, telemetry.processingVersion ?? '2.1.0',
-          JSON.stringify({ ...telemetry, status:protection }));
+      if (telemetry.current) {
+        insertMeasurement.run(id, calibrationId(telemetry.current.calibration, cols.ts_ms),
+          telemetry.warnings ? telemetry.warnings.map((w) => w.code).join('|') : null,
+          ...read(status ? { ...telemetry, status } : telemetry, FIELDS));
       }
       return id;
+    };
+  }
+
+  /** Model kompensasi disimpan sekali per kombinasi, bukan diulang di setiap sampel. */
+  _calibrationLookup(db) {
+    const known = new Map();
+    const find = db.prepare(`SELECT calibration_id FROM calibration_profiles
+      WHERE ${CALIBRATION_KEYS.map((k) => k + ' IS ?').join(' AND ')}`).pluck();
+    const insert = db.prepare(`INSERT INTO calibration_profiles (${CALIBRATION_KEYS.join(', ')}, first_used_ms)
+      VALUES (${CALIBRATION_KEYS.map(() => '?').join(', ')}, ?)`);
+    return (c, now) => {
+      if (!c) return null;
+      const values = [c.mode ?? null, c.version ?? null, c.source ?? null, c.status ?? null,
+        num(c.gain), num(c.offsetA), bool(c.verified), c.deviceMode ?? null];
+      const key = JSON.stringify(values);
+      if (!known.has(key)) known.set(key, find.get(...values) ?? insert.run(...values, now).lastInsertRowid);
+      return known.get(key);
     };
   }
 
@@ -236,13 +313,14 @@ class TelemetryDatabase {
       upsertEvent: db.prepare(`
         INSERT INTO protection_events (
           event_id, session_id, device_id, type, parameter, detected_by, target, actual, threshold, unit,
-          current_flowing, started_at, ended_at, acknowledged, note
+          current_flowing, started_at, ended_at, acknowledged, note, event_type, category, severity, uncertain, end_note
         ) VALUES (
           @event_id, @session_id, @device_id, @type, @parameter, @detected_by, @target, @actual, @threshold, @unit,
-          @current_flowing, @started_at, @ended_at, @acknowledged, @note
+          @current_flowing, @started_at, @ended_at, @acknowledged, @note, @event_type, @category, @severity, @uncertain, @end_note
         )
         ON CONFLICT (event_id, started_at) DO UPDATE SET
           ended_at     = COALESCE(excluded.ended_at, protection_events.ended_at),
+          end_note     = COALESCE(excluded.end_note, protection_events.end_note),
           acknowledged = MAX(protection_events.acknowledged, excluded.acknowledged),
           session_id   = COALESCE(protection_events.session_id, excluded.session_id)
       `),
@@ -250,11 +328,14 @@ class TelemetryDatabase {
         UPDATE protection_events SET acknowledged = 1
         WHERE event_pk = (SELECT MAX(event_pk) FROM protection_events WHERE event_id = ?)
       `),
+      insertReject: db.prepare(`
+        INSERT INTO ingest_rejects (ts_ms, device_id, session_id, seq, uptime_ms, code, detail, payload)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      `),
       sessionRow: db.prepare('SELECT * FROM test_sessions WHERE session_id = ?'),
       sessionEvents: db.prepare('SELECT * FROM protection_events WHERE session_id = ? ORDER BY started_at, event_pk'),
       cellsOf: db.prepare(`
-        SELECT sample_id, cell_index, voltage, voltage_valid, temperature, temperature_valid, bms_voltage
-        FROM cell_readings
+        SELECT * FROM cell_readings
         WHERE sample_id IN (SELECT value FROM json_each(?))
         ORDER BY sample_id, cell_index
       `)
@@ -289,7 +370,25 @@ class TelemetryDatabase {
     });
   }
 
-  /** Dipanggil saat sesi dimulai (state dari SessionManager.getState()). */
+  /** Payload yang tidak dipakai, disimpan bersama alasannya. */
+  recordReject({ receivedAt, deviceId = null, sessionId = null, seq = null, uptimeMs = null, code, message = null, payload = null }) {
+    this.stmt.insertReject.run(toMs(receivedAt) ?? Date.now(), deviceId, sessionId, int(seq), int(uptimeMs),
+      code, message, rawText(payload)?.slice(0, 8192) ?? null);
+  }
+
+  listRejects({ sessionId = null, limit = 100 } = {}) {
+    const where = sessionId ? 'WHERE session_id = ?' : '';
+    const args = sessionId ? [sessionId] : [];
+    return {
+      counts: this.db.prepare(`SELECT code, COUNT(*) AS count FROM ingest_rejects ${where} GROUP BY code ORDER BY count DESC`).all(...args)
+        .map((r) => ({ ...r, description: REJECT_DESCRIPTIONS[r.code] ?? null })),
+      rows: this.db.prepare(`SELECT * FROM ingest_rejects ${where} ORDER BY reject_id DESC LIMIT ${limit | 0}`).all(...args)
+        .map((r) => ({ receivedAt: toIso(r.ts_ms), deviceId: r.device_id, sessionId: r.session_id, seq: r.seq,
+          uptimeMs: r.uptime_ms, code: r.code, detail: r.detail, payload: r.payload }))
+    };
+  }
+
+  /** Nomor sesi berikutnya menurut isi database. */
   nextSessionNumber() {
     let next = 1;
     for (const id of this.knownSessions) {
@@ -298,7 +397,25 @@ class TelemetryDatabase {
     return next;
   }
 
-  recoverInterrupted() {
+  /**
+   * Event yang masih terbuka saat server terhenti mendadak. Waktu akhirnya
+   * tidak diketahui, sehingga dipakai waktu sampel terakhir dan dicatat.
+   */
+  closeInterruptedEvents() {
+    return this.db.prepare(`
+      UPDATE protection_events SET
+        ended_at = MAX(started_at, COALESCE((SELECT MAX(ts_ms) FROM telemetry_samples), started_at)),
+        end_note = 'Server berhenti sebelum kejadian ditutup. Waktu akhir memakai sampel terakhir.'
+      WHERE ended_at IS NULL AND category IS NOT NULL
+    `).run().changes;
+  }
+
+  /**
+   * Sesi yang ditinggalkan proses server yang sudah mati ditutup sebagai
+   * INTERRUPTED. Integrasi tidak dilanjutkan melewati putusnya server.
+   * @param {(session, samples) => object} [summarize]  ringkasan dari sampel tersimpan
+   */
+  recoverInterrupted(summarize = null) {
     const active = this.db.prepare("SELECT * FROM research_sessions WHERE lifecycle='ACTIVE'").all();
     const recovered = [];
     for (const row of active) {
@@ -309,12 +426,15 @@ class TelemetryDatabase {
       const session = this.getSession(row.session_id);
       const last = this.listTelemetry(1,row.session_id)[0]?.telemetry;
       const end = last?.tServerMs ?? Date.parse(session.startedAt);
-      const summary = { ...session, stopReason:'INTERRUPTED', stoppedAt:toIso(end),
+      session.stoppedAt = toIso(end);
+      const summary = { ...session,
         durationSec:Math.round((end-Date.parse(session.startedAt))/1000),
         samples:{received:this.exportInfo({sessionId:row.session_id}).count},
         energy:{ah:last?.pack.ahSession ?? null,wh:last?.pack.whSession ?? null},
-        integration:last?.energy ?? null, eventCount:session.events.length, storageErrors:['interrupted'],
-        files:{ data:row.file_name, events:null, validation:null } };
+        integration:last?.energy ?? null, eventCount:session.events.length,
+        files:{ data:row.file_name, events:null, validation:null },
+        ...summarize?.({ ...session, id:row.session_id, fileName:row.file_name }, this.iterateSession(row.session_id)),
+        stopReason:'INTERRUPTED', storageErrors:['interrupted'] };
       delete summary.summary;
       this.stopSession(summary, []);
       recovered.push(summary);
@@ -322,6 +442,7 @@ class TelemetryDatabase {
     return recovered;
   }
 
+  /** Dipanggil saat sesi dimulai (state dari SessionManager.getState()). */
   startSession(session) {
     this.db.transaction(() => {
       if (this.stmt.sessionRow.get(session.id)) throw new Error('ID sesi telah terpakai');
@@ -410,7 +531,12 @@ class TelemetryDatabase {
       started_at: toMs(ev.tStart),
       ended_at: toMs(ev.tEnd),
       acknowledged: ev.acknowledged ? 1 : 0,
-      note: ev.note ?? null
+      note: ev.note ?? null,
+      event_type: ev.type ?? null,
+      category: ev.category ?? null,
+      severity: ev.severity ?? null,
+      uncertain: bool(ev.uncertain),
+      end_note: ev.endNote ?? null
     });
   }
 
@@ -440,6 +566,7 @@ class TelemetryDatabase {
   getStats() {
     return {
       file: this.filePath,
+      freeBytes: freeBytes(this.filePath),
       telemetrySamples: this.db.prepare('SELECT COUNT(*) FROM telemetry_samples').pluck().get(),
       sessions: this.db.prepare('SELECT COUNT(*) FROM test_sessions').pluck().get()
     };
@@ -457,7 +584,9 @@ class TelemetryDatabase {
         voltageValid: c.voltage_valid == null ? null : Boolean(c.voltage_valid),
         temperature: c.temperature,
         temperatureValid: c.temperature_valid == null ? null : Boolean(c.temperature_valid),
-        bmsVoltage: c.bms_voltage
+        bmsVoltage: c.bms_voltage,
+        // Kolom tambahan kosong pada baris versi lama.
+        ...(c.temperature_status == null && c.temperature_raw == null ? {} : write({}, c, CELL_FIELDS))
       });
     }
     return rows.map((r) => ({
@@ -466,7 +595,7 @@ class TelemetryDatabase {
       deviceId: r.device_id,
       sequence: r.seq,
       sessionId: r.session_id,
-      telemetry: r.snapshot_json ? JSON.parse(r.snapshot_json) : {
+      telemetry: r.snapshot_json ? JSON.parse(r.snapshot_json) : this._measured(r, {
         seq: r.seq,
         tServerMs: r.ts_ms,
         tArduino: r.uptime_ms,
@@ -488,14 +617,36 @@ class TelemetryDatabase {
         },
         cells: cells.get(r.sample_id) || [],
         status: { overall: r.status, bmsTripped: Boolean(r.bms_tripped) }
-      }
+      })
     }));
+  }
+
+  /** Melengkapi telemetri dari measurement_samples. Baris versi lama dibiarkan apa adanya. */
+  _measured(r, t) {
+    if (r.m_sample_id == null) return t;
+    write(t, r, FIELDS, 'm_');
+    t.current.method = r.current_method;
+    t.current.calibration = r.m_calibration_id == null ? null : {
+      mode: r.k_mode, version: r.k_version, source: r.k_source, status: r.k_status,
+      gain: r.k_gain, offsetA: r.k_offset_a, verified: r.k_verified == null ? null : Boolean(r.k_verified),
+      deviceMode: r.k_device_mode
+    };
+    t.energy.ahDischarge = r.ah_session;
+    t.energy.whDischarge = r.wh_session;
+    t.warnings = (r.m_warnings ? r.m_warnings.split('|') : [])
+      .map((code) => ({ code, message: WARNING_CODES[code]?.label ?? code }));
+    return t;
   }
 
   _select(where, args, tail) {
     return this.db.prepare(`
-      SELECT s.*, d.source, r.snapshot_json FROM telemetry_samples s
-      LEFT JOIN research_samples r ON r.sample_id = s.sample_id
+      SELECT s.*, d.source, m.sample_id AS m_sample_id, m.calibration_id AS m_calibration_id, m.warnings AS m_warnings,
+        ${MEASUREMENT_SELECT}, ${CALIBRATION_KEYS.map((key) => `k.${key} AS k_${key}`).join(', ')}
+        ${this.hasSnapshots ? ', r.snapshot_json' : ''}
+      FROM telemetry_samples s
+      LEFT JOIN measurement_samples m ON m.sample_id = s.sample_id
+      LEFT JOIN calibration_profiles k ON k.calibration_id = m.calibration_id
+      ${this.hasSnapshots ? 'LEFT JOIN research_samples r ON r.sample_id = s.sample_id' : ''}
       LEFT JOIN devices d ON d.device_id = s.device_id
       ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ${tail}
     `).all(...args);
@@ -538,6 +689,7 @@ class TelemetryDatabase {
       telemetrySessions,
       events: this.db.prepare('SELECT COUNT(*) FROM protection_events').pluck().get(),
       sizeBytes,
+      freeBytes: freeBytes(this.filePath),
       schemaVersion: SCHEMA_VERSION
     };
   }
@@ -591,6 +743,17 @@ class TelemetryDatabase {
     return this._hydrate(this._select(where, args, `ORDER BY s.sample_id ASC LIMIT ${limit | 0}`));
   }
 
+  /** Seluruh sampel satu sesi berurutan, dibaca per batch. */
+  *iterateSession(sessionId, size = 1000) {
+    let after = 0;
+    for (;;) {
+      const batch = this.exportBatch({ sessionId }, after, Number.MAX_SAFE_INTEGER, size);
+      if (!batch.length) return;
+      yield* batch;
+      after = batch.at(-1).id;
+    }
+  }
+
   /**
    * Deret waktu teragregasi (rata-rata per bucket) untuk grafik riwayat.
    * Rentang dihitung mundur dari sampel terakhir perangkat, bukan dari jam
@@ -607,13 +770,16 @@ class TelemetryDatabase {
     const points = this.db.prepare(`
       SELECT CAST(ts_ms / ? AS INTEGER) AS b,
              AVG(pack_voltage) AS v, AVG(pack_current) AS i, AVG(pack_power) AS p,
-             AVG(cell_v_delta) AS dv, MAX(temp_max) AS t, COUNT(*) AS n
+             AVG(cell_v_delta) AS dv, MAX(temp_max) AS t, COUNT(*) AS n,
+             SUM(current_method IS NULL) AS legacy
       FROM telemetry_samples
       WHERE ts_ms >= ? ${deviceId ? 'AND device_id = ?' : ''}
       GROUP BY b ORDER BY b
     `).all(bucketMs, fromMs, ...devArgs)
-      .map((r) => ({ x: r.b * bucketMs, v: r.v, i: r.i, p: r.p, dv: r.dv, t: r.t, n: r.n }));
-    return { points, from: toIso(fromMs), to: toIso(toMsV), bucketSec: bucketMs / 1000 };
+      .map((r) => ({ x: r.b * bucketMs, v: r.v, i: r.i, p: r.p, dv: r.dv, t: r.t, n: r.n, legacy: r.legacy }));
+    // Arus pada baris versi lama memakai tanda asli INA226, bukan konvensi discharge positif.
+    const legacySamples = points.reduce((sum, p) => sum + p.legacy, 0);
+    return { legacySamples, points, from: toIso(fromMs), to: toIso(toMsV), bucketSec: bucketMs / 1000 };
   }
 
   _sessionOut(s) {
@@ -644,7 +810,9 @@ class TelemetryDatabase {
       summary: row.summary_json ? JSON.parse(row.summary_json) : null,
       events: this.stmt.sessionEvents.all(sessionId).map((e) => ({
         id: e.event_id,
-        type: e.type,
+        type: e.event_type ?? e.type,
+        category: e.category ?? null,
+        severity: e.severity ?? null,
         source: e.detected_by,
         parameter: e.parameter,
         target: e.target,
@@ -655,7 +823,9 @@ class TelemetryDatabase {
         tStart: toIso(e.started_at),
         tEnd: toIso(e.ended_at),
         acknowledged: Boolean(e.acknowledged),
-        note: e.note
+        uncertain: e.uncertain == null ? null : Boolean(e.uncertain),
+        note: e.note,
+        endNote: e.end_note ?? null
       }))
     };
   }
