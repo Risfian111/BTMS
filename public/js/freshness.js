@@ -36,9 +36,12 @@ function sourceName(link) {
   return link?.transport === "mqtt" ? "MQTT" : "Serial";
 }
 
+const brokerDown = (link) => link?.transport === "mqtt" && link.connected === false;
+
 function waitingLabel(link) {
   if (link?.state === "SEARCHING") return "Mencari perangkat";
   if (link?.state === "CONNECTING") return link.transport === "mqtt" ? "Menghubungkan broker" : "Menghubungkan";
+  if (brokerDown(link)) return "Broker MQTT terputus";
   if (link?.transport === "mqtt") return "Menunggu data MQTT";
   return "Menunggu data";
 }
@@ -92,7 +95,7 @@ export function renderFreshness() {
       banner.querySelector(".icon").textContent = f.kind === "offline" ? "cloud_off" : "history";
       setText2(banner.querySelector("span:last-child"), f.kind === "offline"
         ? `Koneksi ke server terputus. Nilai di layar adalah data terakhir (${clock(t)}), bukan kondisi terkini.`
-        : `Tidak ada data baru sejak ${clock(t)}. Nilai di layar bukan kondisi terkini.`);
+        : `${brokerDown(link) ? "Broker MQTT terputus. " : ""}Tidak ada data baru sejak ${clock(t)}. Nilai di layar bukan kondisi terkini.`);
     }
   }
   return f;
