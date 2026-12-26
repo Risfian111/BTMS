@@ -6,7 +6,7 @@
     "department": "Teknik Instrumentasi FV-ITS",
     "serverVersion": "2.1.0",
     "processingVersion": "2.1.0",
-    "schemaVersion": 3,
+    "schemaVersion": 4,
     "expectedFirmware": {
       "mega": "Mega-REV5",
       "esp32": "ESP32S3-REV8",

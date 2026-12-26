@@ -16,7 +16,9 @@ const path = require('path');
 const Database = require('better-sqlite3');
 const { needsMigration, migrateV1 } = require('./migrate-v1');
 
-const SCHEMA_VERSION = 2;
+const SCHEMA_VERSION = 4;
+const MIGRATION = fs.readFileSync(path.resolve(__dirname, '../../migrations/004_research.sql'), 'utf8');
+const { randomUUID } = require('node:crypto');
 const SCHEMA_SQL = fs.readFileSync(path.join(__dirname, 'schema.sql'), 'utf8');
 
 const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
@@ -92,17 +94,40 @@ class TelemetryDatabase {
     }
 
     this.db = new Database(this.filePath);
+    try {
+      this._createSchema(this.db);
+    } catch (err) {
+      this.db.close();
+      throw err;
+    }
     this.db.pragma('journal_mode = WAL');
     this.db.pragma('synchronous = NORMAL');
     this.db.pragma('foreign_keys = ON');
-    this._createSchema(this.db);
     this._prepare();
     this.knownSessions = new Set(this.db.prepare('SELECT session_id FROM test_sessions').pluck().all());
   }
 
   _createSchema(db) {
-    db.exec(SCHEMA_SQL);
-    db.pragma(`user_version = ${SCHEMA_VERSION}`);
+    const version = db.pragma('user_version', { simple:true });
+    if (version > SCHEMA_VERSION) throw new Error('Skema lebih baru, migrasi dibatalkan');
+    if (version === SCHEMA_VERSION) return;
+    const exists = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='telemetry_samples'").get();
+    if (exists) {
+      // VACUUM INTO mencakup transaksi WAL yang sudah commit.
+      const dest = this.filePath + '.v' + version + '-' + randomUUID() + '.sqlite';
+      db.prepare('VACUUM INTO ?').run(dest);
+      const backup = new Database(dest, { readonly:true });
+      try {
+        if (backup.pragma('quick_check', {simple:true}) !== 'ok') throw new Error('Cadangan gagal diverifikasi');
+      } finally { backup.close(); }
+      this.backupPath = dest;
+    }
+    db.transaction(() => {
+      if (!exists) db.exec(SCHEMA_SQL);
+      db.exec(MIGRATION);
+      if (db.pragma('foreign_key_check').length) throw new Error('Relasi database tidak konsisten');
+      db.pragma('user_version = 4');
+    }).immediate();
   }
 
   /** Penulis sampel (dipakai runtime dan migrasi supaya pemetaannya satu). */
@@ -134,6 +159,7 @@ class TelemetryDatabase {
       INSERT INTO cell_readings (sample_id, cell_index, voltage, voltage_valid, temperature, temperature_valid, bms_voltage)
       VALUES (?, ?, ?, ?, ?, ?, ?)
     `);
+    const insertResearch = db.prepare('INSERT INTO research_samples VALUES (?,?,?,?)');
     const insertRaw = db.prepare('INSERT INTO raw_frames (sample_id, payload) VALUES (?, ?)');
 
     return ({ sampleId = null, telemetry, status = null, sessionId = null, raw = null }) => {
@@ -153,6 +179,11 @@ class TelemetryDatabase {
       }
       const text = raw == null ? null : rawText(raw);
       if (text) insertRaw.run(id, text);
+      if (telemetry.current && sampleId === null) {
+        const { newEvents, closedEvents, ...protection } = status || {};
+        insertResearch.run(id, telemetry.measurementMs ?? cols.ts_ms, telemetry.processingVersion ?? '2.1.0',
+          JSON.stringify({ ...telemetry, status:protection }));
+      }
       return id;
     };
   }
@@ -163,6 +194,10 @@ class TelemetryDatabase {
     this.writeSample = db.transaction((args) => writeSample(args));
 
     this.stmt = {
+      beginResearch:db.prepare("INSERT INTO research_sessions VALUES (?,?,?,?, 'ACTIVE')"),
+      finishResearch:db.prepare("UPDATE research_sessions SET lifecycle=?, owner_pid=NULL, metadata_json=? WHERE session_id=?"),
+      existing:db.prepare("SELECT sample_id FROM telemetry_samples WHERE device_id=? AND seq=? AND uptime_ms=? AND ts_ms BETWEEN ? AND ? LIMIT 1"),
+      research:db.prepare("SELECT * FROM research_sessions WHERE session_id=?"),
       ensureSession: db.prepare(`
         INSERT OR IGNORE INTO test_sessions (session_id, started_at, simulated) VALUES (?, ?, ?)
       `),
@@ -235,6 +270,11 @@ class TelemetryDatabase {
    * supaya status proteksi ikut tercatat per sampel.
    */
   recordTelemetry(raw, telemetry, sessionId = null, status = null) {
+    if (telemetry.source === 'mqtt' && telemetry.bootId === 0 && Number.isInteger(telemetry.tArduino)) {
+      const ts = telemetry.tServerMs;
+      const duplicate = this.stmt.existing.get(deviceOf(telemetry),telemetry.seq,telemetry.tArduino,ts-10000,ts);
+      if (duplicate) return duplicate.sample_id;
+    }
     if (sessionId && !this.knownSessions.has(sessionId)) {
       // Pengaman: sesi belum tercatat (mis. server lama) -> buat baris minimal.
       this.stmt.ensureSession.run(sessionId, toMs(telemetry.tServerMs) ?? Date.now(),
@@ -250,8 +290,44 @@ class TelemetryDatabase {
   }
 
   /** Dipanggil saat sesi dimulai (state dari SessionManager.getState()). */
+  nextSessionNumber() {
+    let next = 1;
+    for (const id of this.knownSessions) {
+      if (/^S[0-9]+$/.test(id)) next = Math.max(next, Number(id.slice(1))+1);
+    }
+    return next;
+  }
+
+  recoverInterrupted() {
+    const active = this.db.prepare("SELECT * FROM research_sessions WHERE lifecycle='ACTIVE'").all();
+    const recovered = [];
+    for (const row of active) {
+      if (row.owner_pid) {
+        try { process.kill(row.owner_pid,0); continue; }
+        catch (err) { if (err.code !== 'ESRCH') continue; }
+      }
+      const session = this.getSession(row.session_id);
+      const last = this.listTelemetry(1,row.session_id)[0]?.telemetry;
+      const end = last?.tServerMs ?? Date.parse(session.startedAt);
+      const summary = { ...session, stopReason:'INTERRUPTED', stoppedAt:toIso(end),
+        durationSec:Math.round((end-Date.parse(session.startedAt))/1000),
+        samples:{received:this.exportInfo({sessionId:row.session_id}).count},
+        energy:{ah:last?.pack.ahSession ?? null,wh:last?.pack.whSession ?? null},
+        integration:last?.energy ?? null, eventCount:session.events.length, storageErrors:['interrupted'],
+        files:{ data:row.file_name, events:null, validation:null } };
+      delete summary.summary;
+      this.stopSession(summary, []);
+      recovered.push(summary);
+    }
+    return recovered;
+  }
+
   startSession(session) {
-    this.stmt.upsertSession.run(this._sessionColumns(session));
+    this.db.transaction(() => {
+      if (this.stmt.sessionRow.get(session.id)) throw new Error('ID sesi telah terpakai');
+      this.stmt.upsertSession.run(this._sessionColumns(session));
+      this.stmt.beginResearch.run(session.id, JSON.stringify(session.metadata ?? {}), session.fileName ?? null, process.pid);
+    }).immediate();
     this.knownSessions.add(session.id);
   }
 
@@ -280,6 +356,9 @@ class TelemetryDatabase {
         event_count: int(summary.eventCount) ?? events.length,
         summary_json: JSON.stringify(summary)
       });
+      const initial = this.stmt.research.get(summary.sessionId);
+      if (initial) this.stmt.finishResearch.run(summary.stopReason === 'INTERRUPTED' ? 'INTERRUPTED' : 'STOPPED',
+        JSON.stringify({...JSON.parse(initial.metadata_json),...summary.metadata}), summary.sessionId);
       for (const ev of events) this._saveEvent(ev, { sessionId: summary.sessionId });
     });
     tx();
@@ -292,7 +371,7 @@ class TelemetryDatabase {
   syncSessions(list = []) {
     const tx = this.db.transaction(() => {
       for (const s of list) {
-        if (!s?.id || !s.startedAt) continue;
+        if (!s?.id || !s.startedAt || this.knownSessions.has(s.id)) continue;
         this.stmt.upsertSession.run(this._sessionColumns(s));
         this.stmt.fillSessionResult.run(int(s.durationSec), num(s.ah), int(s.eventCount), s.id);
         this.knownSessions.add(s.id);
@@ -387,7 +466,7 @@ class TelemetryDatabase {
       deviceId: r.device_id,
       sequence: r.seq,
       sessionId: r.session_id,
-      telemetry: {
+      telemetry: r.snapshot_json ? JSON.parse(r.snapshot_json) : {
         seq: r.seq,
         tServerMs: r.ts_ms,
         tArduino: r.uptime_ms,
@@ -415,7 +494,8 @@ class TelemetryDatabase {
 
   _select(where, args, tail) {
     return this.db.prepare(`
-      SELECT s.*, d.source FROM telemetry_samples s
+      SELECT s.*, d.source, r.snapshot_json FROM telemetry_samples s
+      LEFT JOIN research_samples r ON r.sample_id = s.sample_id
       LEFT JOIN devices d ON d.device_id = s.device_id
       ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ${tail}
     `).all(...args);
@@ -543,6 +623,7 @@ class TelemetryDatabase {
       stoppedAt: toIso(s.stopped_at),
       simulated: Boolean(s.simulated),
       metadata: {
+        ...JSON.parse(this.stmt.research.get(s.session_id)?.metadata_json ?? "{}"),
         cRate: s.c_rate,
         currentSetpoint: s.current_setpoint_a,
         targetDurationMin: s.target_duration_min,

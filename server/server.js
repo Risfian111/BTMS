@@ -134,6 +134,11 @@ function persistEvents(status, telemetry) {
 // Riwayat sesi lama (data/sessions.json) disalin ke database bila belum ada.
 try {
   database.syncSessions(sessions.listSessions());
+  for (const summary of database.recoverInterrupted()) {
+    sessions._appendIndex(summary);
+    sessions.lastSummary = summary;
+    log.warn('session', summary.sessionId + ' terputus. Data terakhir dipertahankan tanpa melanjutkan integrasi.');
+  }
 } catch (err) {
   log.error('database', `gagal menyinkronkan riwayat sesi: ${err.message}`);
 }
@@ -174,6 +179,8 @@ function onFrame(payload, receivedAt) {
 }
 
 function accept(payload, telemetry) {
+  telemetry.processingVersion = config.meta.processingVersion;
+  telemetry.communication = ctx.getLinkStatus();
   telemetry.load = loadSnapshot(config, sessions.active?.metadata, telemetry);
   const status = protection.evaluate(telemetry);
   const sessionId = sessions.active?.id ?? null;
