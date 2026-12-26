@@ -112,11 +112,13 @@ Data pada folder ini tidak boleh diedit atau dihapus. Cadangkan setelah setiap h
 ```powershell
 # menyalin CSV dan indeks sesi dari folder lama
 npm run history:copy -- "..\btms-dashboard\data"
-# menampilkan sesi yang tersedia
+# mengolah ulang satu sesi dari payload lengkap pada database lama
+npm run reprocess -- --db "..\btms-dashboard\data\btms.sqlite" --session S06 --ina-polarity discharge_negative --compensation r100 --reason "alasan"
+# menampilkan hasil pengolahan ulang yang sudah ada
 npm run reprocess -- --list
-# mengolah ulang satu sesi
-npm run reprocess -- --session S06 --ina-polarity discharge_negative --compensation r100 --reason "alasan"
 ```
+
+Tutup server versi lama sebelum membaca databasenya. Tanpa `--db`, pengolahan memakai CSV yang kehilangan sekitar 20 % baris.
 
 Folder sumber hanya dibaca. Hasil pengolahan ulang disimpan sebagai data baru, sedangkan data lama tidak berubah. Lihat [DATABASE_MIGRATION.md](docs/DATABASE_MIGRATION.md) dan [DATA_PROCESSING_METHOD.md](docs/DATA_PROCESSING_METHOD.md).
 
