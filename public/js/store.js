@@ -22,15 +22,15 @@ export function applySnapshot(s) {
   // Snapshot bisa berisi sampel lama (perangkat sudah berhenti mengirim).
   // Umurnya diukur dari waktu server sampel itu, bukan waktu snapshot tiba,
   // agar halaman yang baru dibuka tidak menampilkan data lama sebagai live.
-  if (Number.isFinite(s.telemetry?.tServerMs)) {
-    state.lastRxAt = Math.max(state.lastRxAt || 0, s.telemetry.tServerMs);
-  }
+  state.lastRxAt = s.telemetry?.tServerMs ?? null;
+  if (s.indexError) applyNotice({ message: s.indexError });
   state.session = s.session;
+  state.lastSummary = s.session?.lastSummary ?? null;
   state.events = (s.events || []).slice().reverse(); // server: lama -> baru
   state.chart = s.chart || { count: 0, series: {} };
   // ΔT (selisih suhu antar sel) tidak dikirim server; turunkan dari tmax - tmin.
   const { tmax = [], tmin = [] } = state.chart.series || {};
-  if (state.chart.series) state.chart.series.dt = tmax.map((p, i) => ({
+  if (state.chart.series) state.chart.series.dt ??= tmax.map((p, i) => ({
     x: p.x, y: Number.isFinite(p.y) && Number.isFinite(tmin[i]?.y) ? p.y - tmin[i].y : null
   }));
   state.sessions = s.sessions || [];
@@ -49,6 +49,15 @@ export function applyLink(link) {
 }
 
 export function applySession(session) {
+  if (session.active && state.session?.id !== session.id) {
+    state.chart = { count: 0, series: {} };
+    state.lastSummary = null;
+    if (state.telemetry) {
+      state.telemetry.energy = null;
+      state.telemetry.load = null;
+      Object.assign(state.telemetry.pack, { ahSession: null, whSession: null, socIndicative: null });
+    }
+  }
   state.session = session;
 }
 
@@ -87,15 +96,22 @@ function pushChartPoint(d) {
   push("pi", d.pack.current);
   push("pw", d.pack.power);
   push("wh", d.pack.whSession);
+  push("ah", d.pack.ahSession);
+  push("vb", d.pack.cellSumBms);
+  push("ia", d.current?.raw);
+  push("ie", d.current?.compensated);
+  push("ib", d.current?.bms);
   push("soc", d.pack.socIndicative);
   push("tmin", d.temp.min);
   push("tmax", d.temp.max);
   push("tavg", d.temp.avg);
   push("dv", d.voltage.delta);
-  push("dt", Number.isFinite(d.temp.max) && Number.isFinite(d.temp.min) ? d.temp.max - d.temp.min : null);
+  push("dt", d.temp.delta ?? null);
   for (let i = 0; i < n; i++) {
     push(`cv${i}`, d.cells[i]?.voltage ?? null);
     push(`ct${i}`, d.cells[i]?.temperature ?? null);
+    push(`tr${i}`, d.cells[i]?.temperatureRaw ?? null);
+    push(`tf${i}`, d.cells[i]?.temperatureFiltered ?? null);
   }
   state.chart.count = (state.chart.count || 0) + 1;
 }

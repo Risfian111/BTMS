@@ -54,6 +54,12 @@ export function levelLabel(state) {
  * keterangan "perkiraan" agar tidak dibaca sebagai laporan langsung BMS.
  */
 export function overallLabel(status) {
+  const exact = {
+    BMS_TRIP_CONFIRMED: "Trip JK terkonfirmasi", BMS_TRIP_INFERRED: "Trip JK (perkiraan)",
+    SENSOR_FAULT: "Gangguan sensor", BMS_OFFLINE: "JK BMS offline", CAN_OFFLINE: "CAN offline",
+    MQTT_OFFLINE: "MQTT offline", DATA_STALE: "Data basi", UNKNOWN: "UNKNOWN"
+  }[status?.state];
+  if (exact) return exact;
   if (status?.overall === "BMS_TRIP" && status.tripSource !== "jkbms") return "BMS Trip (perkiraan)";
   return levelLabel(status?.overall);
 }
@@ -73,6 +79,7 @@ export function paramView(info) {
  * ditampilkan sebagai "Data tidak lengkap", bukan hijau.
  */
 export function systemView(status) {
+  if (status?.state === "UNKNOWN") return { cls: "neutral", label: "UNKNOWN", title: "Status perangkat belum lengkap" };
   const missing = Object.entries(status?.parameters || {})
     .filter(([, p]) => paramView(p).noData).map(([k]) => PARAMS[k]?.short ?? k);
   if (status?.overall === "NORMAL" && missing.length) {
@@ -90,4 +97,22 @@ export const PARAMS = {
 
 export function escapeHtml(s) {
   return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+
+/** Semua nilai (termasuk string firmware dan metadata operator) diperlakukan sebagai teks. */
+export function renderMetrics(id, pairs) {
+  const html = pairs.map(([k, v]) =>
+    `<div><span>${escapeHtml(k)}</span><b>${escapeHtml(v ?? "UNKNOWN")}</b></div>`).join("");
+  const el = $(id);
+  if (el.innerHTML !== html) el.innerHTML = html;
+}
+
+export function loadLabel(m = {}) {
+  if (m?.wirewoundCount) return `${m.wirewoundCount} Wirewound`;
+  if (!m?.cRate) return "--";
+  return `${m.cRate} · ${m.loadType === "ELECTRONIC" ? "elektronik" : "lama"}`;
+}
+
+export function configText(m = {}) {
+  return `${loadLabel(m)} · ${m.cellSpacingMm ?? "--"} mm · ${m.workingFluid ?? "--"} · R${m.repetition ?? "--"}`;
 }

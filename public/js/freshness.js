@@ -19,7 +19,8 @@ export function freshness() {
   const age = state.lastRxAt ? Math.max(0, Date.now() - state.lastRxAt) : null;
   if (!state.socketConnected) return { kind: "offline", age };
   if (age === null) return { kind: "waiting", age };
-  if (state.link?.stale || age > STALE_MS) return { kind: "stale", age };
+  if (state.link?.stale || (state.link?.state && state.link.state !== "ONLINE") ||
+      age > (state.config?.alarms?.staleAfterMs ?? STALE_MS)) return { kind: "stale", age };
   return { kind: "live", age };
 }
 

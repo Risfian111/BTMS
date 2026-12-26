@@ -7,6 +7,7 @@ import { renderCellCards, packVoltageSource } from "./overview.js";
 
 let deviationChart = null;
 let trendChart = null;
+let imbalance = null;
 let focusCell = null;
 
 /** Status satu sel terhadap ambang OV/UV, dipakai di kartu dan tabel. */
@@ -45,7 +46,11 @@ export function initCells() {
   });
 
   trendChart = makeChart($("cellTrendChart"), Array.from({ length: count }, (_, i) =>
-    lineDataset(`Sel ${i + 1}`, seriesColor(i), { fill: false, colorSlot: i, decimals: 3, borderWidth: 2 })), { yTitle: "V", unit: "V" });
+    lineDataset(`VT0${i + 1}`, seriesColor(i), { fill: false, colorSlot: i, decimals: 3, borderWidth: 2 })), { yTitle: "V", unit: "V" });
+  imbalance = makeChart($("imbalanceChart"), [
+    lineDataset("ΔV", seriesColor(1), { colorSlot: 1, decimals: 4 })
+  ], { yTitle: "V", unit: "V" });
+  loadSeries(imbalance, ["dv"], state.chart.series);
   loadSeries(trendChart, Array.from({ length: count }, (_, i) => `cv${i}`), state.chart?.series || {});
 
   // Legenda interaktif: klik untuk sembunyikan/tampilkan seri.
@@ -62,7 +67,10 @@ export function initCells() {
     trendChart.update("none");
   });
 
-  bindSeg($("cellWindowSeg"), ({ window }) => setWindow(trendChart, Number(window)));
+  bindSeg($("cellWindowSeg"), ({ window }) => {
+    setWindow(trendChart, Number(window));
+    setWindow(imbalance, Number(window));
+  });
 
   $("cellPageCards").addEventListener("click", (e) => {
     const card = e.target.closest("[data-cell]");
@@ -96,6 +104,9 @@ export function renderCells(d) {
   setText("cellPageDelta", Number.isFinite(d.voltage.delta) ? `${num(d.voltage.delta * 1000, 0)} mV` : "--");
   setText("cellDeviationSummary", mean === null ? "--" : `${num(mean, 3)} V`);
   setText("cellPageState", overallLabel(d.status));
+  const mv = v => Number.isFinite(v) ? num(v * 1000, 1, " mV") : "--";
+  setText("cellStats", `σ ${mv(d.voltage.std)} · Δ pack INA/JK ${mv(d.pack.deltaV)} · ${valid.length}/${d.cells.length} sel valid`);
+  pushPoint(imbalance, d.tServerMs, [d.voltage.delta]);
 
   const cards = $("cellPageCards");
   renderCellCards(cards, d);
@@ -106,19 +117,19 @@ export function renderCells(d) {
     const st = cellLevel(c, th);
     const dev = Number.isFinite(c.voltage) && mean !== null ? (c.voltage - mean) * 1000 : null;
     return `<tr>
-      <td><b>Sel ${c.index}</b></td>
+      <td><b>VT0${c.index}</b></td>
       <td class="num">${num(c.voltage, 3)} V</td>
       <td class="num">${dev === null ? "--" : `${dev >= 0 ? "+" : ""}${dev.toFixed(1)} mV`}</td>
-      <td class="num">${Number.isFinite(c.bmsVoltage) ? `${num(c.bmsVoltage, 3)} V` : `<span class="muted" title="Tegangan sel dari BMS tidak tersedia pada data ini">Tidak tersedia</span>`}</td>
+      <td class="num">${mv(c.changeV)}</td><td class="num">${mv(c.sagV)}</td><td class="num">${mv(c.recoveryV)}</td>
       <td class="num">${Number.isFinite(c.temperature) ? `${num(c.temperature, 1)} °C` : `<span class="badge warn">Tidak valid</span>`}</td>
       <td><span class="badge ${st.cls}">${st.text}</span></td>
     </tr>`;
   }).join("");
 
-  if (deviationChart && mean !== null) {
+  if (deviationChart) {
     const accent = seriesColor(0);
     deviationChart.data.labels = d.cells.map((c) => `Sel ${c.index}`);
-    deviationChart.data.datasets[0].data = d.cells.map((c) => Number.isFinite(c.voltage) ? (c.voltage - mean) * 1000 : null);
+    deviationChart.data.datasets[0].data = d.cells.map((c) => Number.isFinite(c.voltage) && mean != null ? (c.voltage - mean) * 1000 : null);
     deviationChart.data.datasets[0].backgroundColor = d.cells.map((c) => c.index === d.voltage.maxCell ? seriesColor(1) : accent);
     deviationChart.update("none");
   }

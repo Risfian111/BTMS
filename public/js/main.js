@@ -85,7 +85,7 @@ function renderTopbar(d) {
   const b = state.config?.battery;
   if (b) {
     setText("packDescriptor", `${b.chemistry} · ${b.configuration}`);
-    setText("packCapacity", `${b.capacityAh} Ah`);
+    setText("packCapacity", `${b.effectiveCapacityAh} Ah efektif · ${b.nominalCapacityAh} Ah nominal`);
   }
 }
 
@@ -124,6 +124,6 @@ initDatabase();
 initAnalysis();
 initAlerts();
 initSocket(render);
-setInterval(renderFreshness, 1000);
+setInterval(() => renderTopbar(state.telemetry), 1000);
 showPage(location.hash.slice(1));
 render();

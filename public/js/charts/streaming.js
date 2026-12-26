@@ -1,6 +1,7 @@
 // Chart live: tiap chart punya jendela waktu sendiri (chart.$windowMs)
 // yang bisa diganti pengguna lewat tombol 1m / 5m / 15m.
 
+import { state } from "../store.js";
 export const DEFAULT_WINDOW_MS = 60000;
 const MAX_POINTS = 1200;
 
@@ -10,14 +11,25 @@ function windowOf(chart) {
 
 export function pushPoint(chart, x, values) {
   if (!chart || !Number.isFinite(x)) return;
+  if (chart.$series !== state.chart.series && chart.$keys) {
+    loadSeries(chart, chart.$keys, state.chart.series);
+  }
+  if (state.session?.active && x < Date.parse(state.session.startedAt)) return;
   chart.data.datasets.forEach((ds, i) => {
     const y = Number.isFinite(values[i]) ? values[i] : null;
     const last = ds.data[ds.data.length - 1];
     if (last && last.x === x) last.y = y;
-    else if (!last || last.x < x) ds.data.push({ x, y });
-    if (ds.data.length > MAX_POINTS) ds.data.shift();
+    else if (!last || last.x < x) append(ds.data, { x, y });
   });
   applyWindow(chart, x);
+}
+
+function append(data, point) {
+  const prev = data.at(-1);
+  const gap = state.config?.integration?.maxGapMs;
+  if (prev && point.x - prev.x > gap) data.push({ x: prev.x + 1, y: null });
+  data.push(point);
+  if (data.length > MAX_POINTS) data.splice(0, data.length - MAX_POINTS);
 }
 
 function applyWindow(chart, latestX) {
@@ -34,8 +46,11 @@ function applyWindow(chart, latestX) {
 /** Isi ulang dataset dari deret snapshot ({key: [{x,y}]}). */
 export function loadSeries(chart, keys, seriesMap) {
   if (!chart) return;
+  chart.$series = seriesMap;
+  chart.$keys = keys;
   chart.data.datasets.forEach((ds, i) => {
-    ds.data = (seriesMap[keys[i]] || []).slice(-MAX_POINTS).map((p) => ({ x: p.x, y: p.y }));
+    ds.data = [];
+    for (const p of (seriesMap[keys[i]] || []).slice(-MAX_POINTS)) append(ds.data, { x: p.x, y: p.y });
   });
   applyWindow(chart);
 }

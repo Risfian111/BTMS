@@ -1,161 +1,238 @@
 import { state } from "../store.js";
-import { num, duration, dateTime } from "../format.js";
-import { startSession, stopSession, recordValidation } from "../socket.js";
-import { $, setText, toast, escapeHtml } from "../ui.js";
-import { downloadExport } from "../download.js";
+import { num, duration } from "../format.js";
+import { startSession, stopSession, recordValidation, setLoadRequested } from "../socket.js";
+import { $, setText, toast, configText, renderMetrics } from "../ui.js";
+import { freshness } from "../freshness.js";
+import { initHistory, renderHistory, refreshSessions } from "./history.js";
 
 let optionsFilled = false;
-let lastSessionsKey = "";
+let pending = false;
+let lastId = null;
+let previewId = 0;
+let previewReady = false;
+let timer;
+const messages = {
+  RESISTOR_OVER_RATING: "Daya teoritis per resistor melebihi rating. Heatsink dan kipas tidak menjamin keamanan.",
+  OVER_SYSTEM_CURRENT: "Arus teoritis melampaui ambang pemantauan sistem.",
+  CAN_103_RANGE: "Di luar rentang CAN 0x103 (−32,768 hingga +32,767 A). Periksa ketersediaan 0x108.",
+  TEMPERATURE_UNAVAILABLE: "Satu atau lebih sensor temperatur tidak tersedia atau meragukan.",
+  OVER_TEMPERATURE: "Suhu melampaui ambang pemantauan.",
+  BMS_INVALID: "Data JK BMS tidak lengkap atau tidak valid.",
+  BMS_ALARM: "Bit alarm JK BMS aktif. Periksa penyebab di BMS.",
+  PACK_INVALID: "Pengukuran pack belum valid.",
+  SAFETY_UNVERIFIED: "Konfigurasi keselamatan belum diverifikasi."
+};
 
-function fillOptionSelects() {
+function fillOptions() {
   const plan = state.config?.testPlan;
   if (!plan || optionsFilled) return;
   optionsFilled = true;
-  $("f-crate").innerHTML = plan.cRates.map((r) => `<option value="${r.label}">${r.label} · ${r.current} A · ${r.durationMin} mnt</option>`).join("");
-  $("f-spacing").innerHTML = plan.cellSpacingMm.map((v) => `<option value="${v}">${v} mm</option>`).join("");
-  $("f-fluid").innerHTML = plan.workingFluids.map((v) => `<option value="${v}">${v}</option>`).join("");
-  $("f-rep").innerHTML = Array.from({ length: plan.repetitions }, (_, i) => `<option value="${i + 1}">R${i + 1}</option>`).join("");
+  const load = $("f-wirewound");
+  for (const n of plan.loadVariantCounts) load.add(new Option(n + " Wirewound", n));
+  if (state.config.load.allowCustomCount) load.add(new Option("Jumlah lain", "custom"));
+  for (const r of plan.legacyCRates) load.add(new Option("Elektronik · " + r.label, r.label));
+  $("f-count").max = state.config.load.maxResistors;
+  $("f-rep").max = plan.allowCustomRepetition ? 999 : plan.repetitions;
+  for (const n of plan.cellSpacingMm) $("f-spacing").add(new Option(n + " mm", n));
+  $("f-spacing").value = state.config.session.defaultCellSpacingMm;
+  for (const fluid of plan.workingFluids) $("f-fluid").add(new Option(fluid.label, fluid.code));
+  $("f-cooling").placeholder = state.config.load.cooling;
+  schedulePreview();
 }
 
-function setFormError(msg) {
-  setText("sessionFormError", msg);
+function metadata() {
+  const value = id => $("f-" + id).value.trim();
+  const selection = value("wirewound");
+  const electronic = state.config.testPlan.legacyCRates.find(r => r.label === selection);
+  return {
+    wirewoundCount: electronic ? null : selection === "custom" ? value("count") : Number(selection),
+    cRate: electronic?.label, cellSpacingMm: value("spacing"), workingFluid: value("fluid"),
+    customFluid: value("custom-fluid"), repetition: value("rep"), operator: value("operator"),
+    experimentId: value("experiment"), ambientTemperatureC: value("ambient"), cooling: value("cooling"),
+    targetDurationMin: value("duration"), initialSocPct: value("soc"), notes: value("notes")
+  };
+}
+
+function showLoad(load) {
+  const content = $("loadWarnings");
+  const warnings = load?.warnings || [];
+  content.replaceChildren(...warnings.map(code => {
+    const item = document.createElement("li");
+    item.textContent = messages[code] || code;
+    return item;
+  }));
+  const status = $("loadState");
+  status.className = warnings.length ? "tag warn" : "tag";
+  setText("loadState", load?.status || "UNKNOWN");
+  if (!load) { $("loadPreview").replaceChildren(); return; }
+  const items = [];
+  if (load.wirewoundCount) items.push(
+    ["Jumlah paralel", load.wirewoundCount],
+    ["Resistansi tiap unit", num(load.resistorNominalOhm, 3, " Ω")],
+    ["Resistansi total", num(load.equivalentOhm, 3, " Ω")],
+    ["Tegangan beban · " + load.voltageBasis, num(load.voltageV, 3, " V")],
+    ["Arus teoritis", num(load.theoreticalCurrentA, 3, " A")],
+    ["C-rate teoritis", num(load.theoreticalCRate, 3, " C")],
+    ["Daya total teoritis", num(load.theoreticalPowerW, 2, " W")],
+    ["Daya tiap resistor", num(load.powerPerResistorW, 2, " W")],
+    ["Rating tiap resistor", num(load.resistorPowerRatingW, 0, " W")],
+    ["Penggunaan rating", num(load.ratingPct, 1, "%")]
+  );
+  items.push(
+    ["Arus aktual", num(load.actualCurrentA, 3, " A")], ["C-rate aktual", num(load.actualCRate, 3, " C")],
+    ["Daya aktual", num(load.actualPowerW, 2, " W")], ["Estimasi durasi · Q/I", num(load.durationMin, 1, " mnt")],
+    ["Discharge terdeteksi", load.active == null ? "UNKNOWN" : load.active ? "Ya" : "Tidak"],
+    ["Batas arus", num(state.config.thresholds.overCurrent, 1, " A")]
+  );
+  renderMetrics("loadPreview", items);
+}
+
+async function preflight() {
+  if (!optionsFilled || state.session?.active) return;
+  const id = ++previewId;
+  try {
+    const res = await fetch("/api/preflight", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(metadata()), signal: AbortSignal.timeout(6000)
+    });
+    const load = await res.json();
+    if (id !== previewId || state.session?.active) return;
+    if (!res.ok) throw new Error(load.error || "Periksa konfigurasi");
+    previewReady = true;
+    showLoad(load);
+  } catch (err) {
+    if (id !== previewId || state.session?.active) return;
+    previewReady = false;
+    showLoad(null);
+    setText("loadWarnings", "Pemeriksaan gagal. " + err.message);
+  }
+  renderActions();
+}
+
+function schedulePreview() {
+  if (!optionsFilled || state.session?.active) return;
+  clearTimeout(timer);
+  previewId++;
+  previewReady = false;
+  for (const [id, show] of [["f-count", $("f-wirewound").value === "custom"],
+    ["f-custom-fluid", $("f-fluid").value === "CUSTOM"]]) {
+    $(id).parentElement.hidden = !show;
+    $(id).required = show;
+    $(id).disabled = !show;
+  }
+  renderActions();
+  timer = setTimeout(preflight, 150);
+}
+
+function renderActions() {
+  const active = Boolean(state.session?.active);
+  const blocked = pending || !state.socketConnected;
+  $("startBtn").hidden = active;
+  $("startBtn").disabled = active || blocked || !previewReady;
+  $("stopBtn").disabled = blocked || !active;
+  $("abortBtn").disabled = blocked;
+  $("abortBtn").hidden = !active;
+  $("loadRequested").disabled = blocked || !active;
+  $("loadRequested").checked = active && state.session.loadRequested;
+  $("validateBtn").disabled = blocked || !active || freshness().kind !== "live";
+}
+
+async function perform(fn, label) {
+  if (pending) return;
+  pending = true;
+  setText("sessionFormError", "");
+  renderActions();
+  try {
+    const response = await fn();
+    if (!response.ok) {
+      setText("sessionFormError", response.error);
+      toast(response.error);
+    } else toast(label);
+    return response.ok;
+  } finally {
+    pending = false;
+    renderActions();
+  }
 }
 
 export function initSession() {
-  // Unduh workbook Excel per sesi (dibuat server dari berkas CSV sesi).
-  $("sessionTable").addEventListener("click", (e) => {
-    const btn = e.target.closest("button[data-xlsx]");
-    if (!btn) return;
-    const id = btn.dataset.xlsx;
-    downloadExport(`/api/sessions/${encodeURIComponent(id)}/export.xlsx`, btn, { fallbackName: `${id}.xlsx`, label: `Excel ${id}` });
+  initHistory();
+  $("sessionForm").addEventListener("input", schedulePreview);
+  setInterval(() => { if (location.hash === "#session" && !pending) preflight(); }, 3000);
+  $("startBtn").addEventListener("click", () => {
+    if (previewReady && $("sessionForm").reportValidity()) {
+      const input = metadata();
+      perform(() => startSession(input), "Perekaman dimulai");
+    }
   });
-
-  $("startBtn").addEventListener("click", async () => {
-    setFormError("");
-    const res = await startSession({
-      cRate: $("f-crate").value,
-      cellSpacingMm: $("f-spacing").value,
-      workingFluid: $("f-fluid").value,
-      repetition: $("f-rep").value,
-      operator: $("f-operator").value || null,
-      notes: $("f-notes").value || null
+  for (const abort of [true, false]) {
+    $(abort ? "abortBtn" : "stopBtn").addEventListener("click", () => {
+      if (confirm(abort ? "Akhiri sesi dan tandai ABORTED? Data tetap disimpan." : "Selesaikan perekaman sesi?")) {
+        perform(() => stopSession(abort), abort ? "Sesi diakhiri lebih awal" : "Sesi selesai dan tersimpan");
+      }
     });
-    if (!res.ok) setFormError(res.error || "Gagal memulai sesi");
-    else toast("Sesi dimulai");
+  }
+  $("loadRequested").addEventListener("change", e => {
+    const requested = e.target.checked;
+    perform(() => setLoadRequested(requested), "Penanda permintaan beban diperbarui");
   });
-
-  $("stopBtn").addEventListener("click", async () => {
-    if (!confirm("Hentikan sesi yang sedang berjalan?")) return;
-    const res = await stopSession();
-    if (!res.ok) setFormError(res.error || "Gagal menghentikan sesi");
-    else toast("Sesi selesai & tersimpan");
-  });
-
   $("validateBtn").addEventListener("click", async () => {
-    const vRef = parseFloat($("v-vref").value);
-    const iRef = parseFloat($("v-iref").value);
-    const t = state.telemetry;
-    const res = await recordValidation({
-      vIna: t ? t.pack.voltage : null,
-      iIna: t ? t.pack.current : null,
-      vRef: Number.isFinite(vRef) ? vRef : undefined,
-      iRef: Number.isFinite(iRef) ? iRef : undefined,
-      note: $("v-note").value || null
-    });
-    if (!res.ok) { setFormError(res.error || "Gagal mencatat validasi"); return; }
-    ["v-vref", "v-iref", "v-note"].forEach((id) => { $(id).value = ""; });
-    toast("Validasi tersimpan");
-  });
-
-  $("refreshSessions").addEventListener("click", async () => {
-    try {
-      state.sessions = await (await fetch("/api/sessions")).json();
-      lastSessionsKey = "";
-      renderSessionsTable();
-      toast("Riwayat dimuat ulang");
-    } catch { toast("Gagal memuat riwayat"); }
+    const ok = await perform(() => recordValidation({
+      vRef: $("v-vref").valueAsNumber, iRef: $("v-iref").valueAsNumber, note: $("v-note").value
+    }), "Validasi tersimpan");
+    if (ok) for (const id of ["v-vref", "v-iref", "v-note"]) $(id).value = "";
   });
 }
 
 export function renderSession() {
-  fillOptionSelects();
+  fillOptions();
   const s = state.session;
   const active = Boolean(s?.active);
   const link = state.link;
   const t = state.telemetry;
-
-  $("startBtn").disabled = active;
-  $("stopBtn").disabled = !active;
-  $("sessionForm")?.querySelectorAll("select,input").forEach((el) => { el.disabled = active; });
-  $("recDot")?.classList.toggle("on", active);
-
-  setText("sessionRunToken", active ? s.id : "Tidak ada");
-  setText("sessionProfile", active
-    ? `${s.metadata.cRate} · ${s.metadata.cellSpacingMm} mm · ${s.metadata.workingFluid} · R${s.metadata.repetition}${s.simulated ? " · simulasi" : ""}`
-    : "");
-  setText("sessionElapsedMetric", active ? `${duration(s.elapsedSec)} / ${duration(s.targetSec)}` : "--");
-  setText("sessionPointMetric", String(active ? (s.points ?? 0) : 0));
-  setText("sessionRateMetric", Number.isFinite(link?.rateHz) ? `${num(link.rateHz, 1)} Hz` : "--");
-  setText("sessionSimulationState", link?.simulated == null ? "--" : (link.simulated ? "Simulasi" : "Hardware"));
-  const pct = active && s.targetSec ? Math.min(100, (s.elapsedSec / s.targetSec) * 100) : 0;
-  const bar = $("sessionProgress");
-  if (bar) bar.style.width = `${pct}%`;
-  setText("validationLive", `${num(t?.pack?.voltage, 3)} V · ${num(t?.pack?.current, 3)} A`);
-
-  renderSummary();
-  renderSessionsTable();
-}
-
-function renderSummary() {
-  const sum = state.lastSummary;
-  const card = $("summaryCard");
-  if (!card) return;
-  card.hidden = !sum;
-  if (!sum) return;
-  setText("summaryId", `${sum.sessionId}${sum.simulated ? " · simulasi" : ""}`);
-  const items = [
-    ["Durasi", duration(sum.durationSec)],
-    ["Selesai", num(sum.completionPct, 1, "%")],
-    ["Energi", `${num(sum.energy.ah, 3)} Ah · ${num(sum.energy.wh, 1)} Wh`],
-    ["Arus rata-rata", `${num(sum.current.avg, 2)} A`],
-    ["Tegangan", `${num(sum.voltage.packStart, 2)} → ${num(sum.voltage.packEnd, 2)} V`],
-    ["ΔV maks", `${num(sum.voltage.deltaMax * 1000, 0)} mV`],
-    ["Suhu maks", `${num(sum.temperature.max, 1)} °C`],
-    ["Event · Trip", `${sum.eventCount} · ${sum.bms.tripCount}`]
-  ];
-  $("sessionSummary").innerHTML = items.map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`).join("");
-}
-
-function fileLink(kind, name, label) {
-  return name ? `<a class="chip" href="/api/files/${kind}/${encodeURIComponent(name)}?excel=1" download title="CSV ${label.toLowerCase()} untuk Excel (UTF-16, dipisah tab). Berkas asli: tanpa ?excel=1">${label}</a>` : "";
-}
-
-/** Tombol Excel hanya bila berkas data sesi tercatat; CSV per berkas yang ada. */
-function downloadCell(s) {
-  if (!s.files?.data) return '<span class="muted">Tidak ada berkas</span>';
-  return `<div class="dl-group">
-    <button type="button" class="chip chip-primary" data-xlsx="${escapeHtml(s.id)}" title="Workbook: Ringkasan, Data, Event, Validasi"><span class="icon sm">table_view</span>Excel (.xlsx)</button>
-    <span class="dl-label">CSV</span>${fileLink("data", s.files.data, "Data")}${fileLink("events", s.files.events, "Event")}${fileLink("validation", s.files.validation, "Validasi")}
-  </div>`;
-}
-
-function renderSessionsTable() {
-  const tbody = $("sessionTable");
-  if (!tbody) return;
-  const key = state.sessions.map((s) => s.id).join();
-  if (key === lastSessionsKey && tbody.children.length) return; // hindari render ulang tiap sampel
-  lastSessionsKey = key;
-  if (!state.sessions.length) {
-    tbody.innerHTML = `<tr><td colspan="6" class="empty">Belum ada sesi</td></tr>`;
-    return;
+  if ((s?.id ?? null) !== lastId) {
+    lastId = s?.id ?? null;
+    $("sessionForm").hidden = active;
+    $("loadDeclaration").hidden = !active;
+    setText("loadHeading", active ? "Beban sesi" : "Pemeriksaan awal");
+    if (!active) {
+      refreshSessions();
+      schedulePreview();
+    }
   }
-  tbody.innerHTML = state.sessions.slice().reverse().map((s) => `
-    <tr>
-      <td><b>${escapeHtml(s.id)}</b>${s.simulated ? ' <span class="badge neutral">Sim</span>' : ""}</td>
-      <td>${escapeHtml(`${s.metadata.cRate} · ${s.metadata.cellSpacingMm} mm · ${s.metadata.workingFluid} · R${s.metadata.repetition}`)}</td>
-      <td>${dateTime(s.startedAt)}</td>
-      <td class="num">${duration(s.durationSec)}</td>
-      <td class="num">${num(s.ah, 3)}</td>
-      <td>${downloadCell(s)}</td>
-    </tr>`).join("");
+  if (active) {
+    const valid = t?.session?.id === s.id && freshness().kind === "live";
+    showLoad(valid ? t.load : null);
+    if (!valid) setText("loadWarnings", "Tidak ada data terkini. Periksa perangkat dan komunikasi.");
+  }
+  renderActions();
+  $("recDot").classList.toggle("on", active);
+  setText("sessionRunToken", active ? s.id : "Tidak ada");
+  setText("sessionProfile", active ? configText(s.metadata) : "");
+  setText("sessionElapsedMetric", active ? duration(s.elapsedSec) + (s.targetSec ? " / " + duration(s.targetSec) : "") : "--");
+  setText("sessionPointMetric", active ? String(s.points ?? 0) : "--");
+  setText("sessionRateMetric", num(link?.rateHz, 1, " Hz"));
+  setText("sessionSimulationState", link?.simulated == null ? "UNKNOWN" : (link.simulated ? "Simulasi" : "Hardware"));
+  const pct = active && s.targetSec ? Math.min(100, (s.elapsedSec / s.targetSec) * 100) : null;
+  $("sessionProgress").parentElement.hidden = pct === null;
+  $("sessionProgress").style.width = (pct ?? 0) + "%";
+  setText("validationLive", num(t?.pack?.voltageIna, 3, " V") + " · " + num(t?.current?.raw, 3, " A"));
+  const sum = state.lastSummary;
+  $("summaryCard").hidden = !sum || active;
+  if (sum && !active) {
+    setText("summaryId", [sum.sessionId, sum.stopReason, sum.simulated && "Simulasi"].filter(Boolean).join(" · "));
+    renderMetrics("sessionSummary", [
+      ["Durasi", duration(sum.durationSec)], ["Target waktu tercapai", num(sum.completionPct, 1, "%")],
+      ["Muatan", num(sum.energy.ah, 4, " Ah")], ["Energi", num(sum.energy.wh, 3, " Wh")],
+      ["Arus rata-rata", num(sum.current.avg, 2, " A")],
+      ["Tegangan", num(sum.voltage.packStart, 2) + " → " + num(sum.voltage.packEnd, 2, " V")],
+      ["ΔV maks", Number.isFinite(sum.voltage.deltaMax) ? num(sum.voltage.deltaMax * 1000, 0, " mV") : "--"],
+      ["Suhu maks", num(sum.temperature.max, 1, " °C")],
+      ["Cakupan integrasi", num(sum.integration?.quality?.coveragePct, 1, "%")],
+      ["Trip · sampel · durasi", [sum.bms.tripCount, sum.bms.tripSamples, num(sum.bms.tripDurationS, 1, " s")].join(" · ")],
+      ["Alarm · diakui · aktif", [sum.alarms?.total, sum.alarms?.acknowledged, sum.alarms?.active].join(" · ")],
+      ["Gagal disimpan", sum.storageErrors?.join(", ") || "—"]
+    ]);
+  }
+  renderHistory();
 }

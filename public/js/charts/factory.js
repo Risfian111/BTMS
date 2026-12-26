@@ -51,9 +51,8 @@ export function lineDataset(label, color, opts = {}) {
     pointHoverBorderWidth: 2,
     pointHoverBackgroundColor: color,
     pointHoverBorderColor: "#fff",
-    tension: 0.3,
-    cubicInterpolationMode: "monotone",
-    spanGaps: true,
+    tension: 0,
+    spanGaps: false,
     ...opts
   };
 }
@@ -149,7 +148,7 @@ export function makeSpark(canvas, color) {
   if (!canvas) return null;
   return new Chart(canvas, {
     type: "line",
-    data: { datasets: [lineDataset("", color, { borderWidth: 2, pointHoverRadius: 0, tension: 0.35 })] },
+    data: { datasets: [lineDataset("", color, { borderWidth: 2, pointHoverRadius: 0 })] },
     options: {
       animation: false, responsive: true, maintainAspectRatio: false, parsing: false, normalized: true,
       events: [],

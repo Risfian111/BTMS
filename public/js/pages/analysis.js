@@ -1,16 +1,17 @@
-// Halaman Analisis: progres matriks rencana uji (C-rate × jarak sel × fluida)
+// Halaman Analisis: progres matriks rencana uji (resistor × jarak sel × fluida)
 // dan perbandingan hingga 3 sesi dalam satu grafik, sumbu x = menit sejak mulai.
 
 import { state } from "../store.js";
 import { num, duration } from "../format.js";
 import { makeChart, lineDataset, seriesColor } from "../charts/factory.js";
-import { $, bindSeg, setText, toast, escapeHtml } from "../ui.js";
+import { $, bindSeg, setText, toast, escapeHtml, configText } from "../ui.js";
 
 const MAX_COMPARE = 3; // hanya 3 slot warna pertama yang aman dibedakan semua pasangannya
 const METRICS = {
   tmax: { label: "Suhu maks", unit: "°C", digits: 1 },
   dt: { label: "ΔT antar sel", unit: "°C", digits: 2 },
   v: { label: "Tegangan pack", unit: "V", digits: 2 },
+  i: { label: "Arus", unit: "A", digits: 3 },
   dv: { label: "ΔV antar sel", unit: "mV", digits: 0 }
 };
 
@@ -19,10 +20,8 @@ let metric = "tmax";
 const selected = new Map(); // id sesi -> slot warna (0..2), tetap selama dipilih
 const cache = new Map();    // id sesi -> respons /series
 
-const sameConfig = (s, cRate, spacing, fluid) =>
-  s.metadata?.cRate === cRate && String(s.metadata?.cellSpacingMm) === String(spacing) && s.metadata?.workingFluid === fluid;
-
-const configText = (m) => `${m.cRate} · ${m.cellSpacingMm} mm · ${m.workingFluid} · R${m.repetition}`;
+const sameConfig = (s, count, spacing, fluid) =>
+  s.metadata?.wirewoundCount === count && Number(s.metadata?.cellSpacingMm) === spacing && s.metadata?.workingFluid === fluid;
 
 export function initAnalysis() {
   bindSeg($("cmpMetricSeg"), ({ metric: m }) => { metric = m; drawChart(); });
@@ -35,19 +34,20 @@ export function initAnalysis() {
   $("planMatrix").addEventListener("click", (e) => {
     const cell = e.target.closest("button[data-cfg]");
     if (!cell) return;
-    const [cRate, spacing, fluid] = JSON.parse(cell.dataset.cfg);
-    const ids = state.sessions.filter((s) => sameConfig(s, cRate, spacing, fluid)).map((s) => s.id).slice(-MAX_COMPARE);
+    const [count, spacing, fluid] = JSON.parse(cell.dataset.cfg);
+    const ids = state.sessions.filter((s) => sameConfig(s, count, spacing, fluid)).map((s) => s.id).slice(-MAX_COMPARE);
     if (!ids.length) return;
     selected.clear();
     ids.forEach((id) => toggleSession(id, true));
-    if (ids.length) toast(`${ids.length} sesi ${cRate} · ${spacing} mm · ${fluid} dipilih`);
+    if (ids.length) toast(`${ids.length} sesi ${count} WR · ${spacing} mm · ${fluid} dipilih`);
   });
 }
 
 /** Dipanggil saat halaman Analisis dibuka. */
 export async function showAnalysis() {
   try {
-    state.sessions = await (await fetch("/api/sessions")).json();
+    const response = await fetch("/api/sessions");
+    if (response.ok) state.sessions = await response.json();
   } catch { /* pakai daftar dari snapshot */ }
   renderMatrix();
   renderPicker();
@@ -59,27 +59,28 @@ function renderMatrix() {
   const table = $("planMatrix");
   if (!plan) { table.innerHTML = ""; return; }
   let done = 0;
-  const total = plan.cRates.length * plan.cellSpacingMm.length * plan.workingFluids.length * plan.repetitions;
+  const fluids = plan.workingFluids.filter(f => f.code !== "CUSTOM").map(f => f.label);
+  const total = plan.loadVariantCounts.length * plan.cellSpacingMm.length * fluids.length * plan.repetitions;
 
-  // Satu tabel per fluida: baris = jarak sel, kolom = C-rate.
-  table.innerHTML = plan.workingFluids.map((fluid) => {
-    const head = `<thead><tr><th>${escapeHtml(fluid)}</th>${plan.cRates.map((r) => `<th>${r.label}</th>`).join("")}</tr></thead>`;
+  table.innerHTML = fluids.map((fluid) => {
+    const head = `<thead><tr><th>${escapeHtml(fluid)}</th>${plan.loadVariantCounts.map((r) => `<th>${r} WR</th>`).join("")}</tr></thead>`;
     const body = plan.cellSpacingMm.map((spacing) => {
-      const cells = plan.cRates.map((r) => {
-        const runs = state.sessions.filter((s) => sameConfig(s, r.label, spacing, fluid));
+      const cells = plan.loadVariantCounts.map((r) => {
+        const runs = state.sessions.filter((s) => sameConfig(s, r, spacing, fluid));
         // Progres hanya menghitung sesi hardware; sesi simulasi tetap bisa dibuka.
-        const reps = new Set(runs.filter((s) => !s.simulated).map((s) => Number(s.metadata.repetition)));
+        const reps = new Set(runs.filter((s) => !s.simulated && !s.storageErrors?.length &&
+          s.stopReason === "MANUAL" && s.ah > 0 && s.metadata.repetition <= plan.repetitions).map((s) => Number(s.metadata.repetition)));
         done += Math.min(reps.size, plan.repetitions);
         const cls = reps.size >= plan.repetitions ? "done" : reps.size ? "partial" : runs.length ? "sim" : "none";
         const dots = Array.from({ length: plan.repetitions }, (_, i) => `<i class="${reps.has(i + 1) ? "on" : ""}"></i>`).join("");
-        const label = runs.length && !reps.size ? `${runs.length} sim` : `${reps.size}/${plan.repetitions}`;
-        return `<td class="plan"><button class="plan-cell ${cls}" data-cfg='${JSON.stringify([r.label, spacing, fluid])}' ${runs.length ? "" : "disabled"} title="${runs.length} sesi tercatat"><span>${label}</span><span class="plan-dots">${dots}</span></button></td>`;
+        const label = runs.length && !reps.size ? `${runs.length} catatan` : `${reps.size}/${plan.repetitions}`;
+        return `<td class="plan"><button class="plan-cell ${cls}" data-cfg='${escapeHtml(JSON.stringify([r, spacing, fluid]))}' ${runs.length ? "" : "disabled"} title="${runs.length} sesi tercatat"><span>${label}</span><span class="plan-dots">${dots}</span></button></td>`;
       }).join("");
       return `<tr><td>${spacing} mm</td>${cells}</tr>`;
     }).join("");
     return `<table class="table matrix">${head}<tbody>${body}</tbody></table>`;
   }).join("");
-  setText("planProgress", `· ${done}/${total} uji selesai (${num((done / total) * 100, 0)}%)`);
+  setText("planProgress", `· ${done}/${total} ulangan hardware dengan Ah > 0 dan penghentian normal`);
 }
 
 function renderPicker() {
