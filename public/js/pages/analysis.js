@@ -11,7 +11,7 @@ const METRICS = {
   tmax: { label: "Suhu maks", unit: "°C", digits: 1 },
   dt: { label: "ΔT antar sel", unit: "°C", digits: 2 },
   v: { label: "Tegangan pack", unit: "V", digits: 2 },
-  i: { label: "Arus", unit: "A", digits: 3 },
+  i: { label: "Arus kanal utama", unit: "A", digits: 3 },
   dv: { label: "ΔV antar sel", unit: "mV", digits: 0 }
 };
 
@@ -22,6 +22,16 @@ const cache = new Map();    // id sesi -> respons /series
 
 const sameConfig = (s, count, spacing, fluid) =>
   s.metadata?.wirewoundCount === count && Number(s.metadata?.cellSpacingMm) === spacing && s.metadata?.workingFluid === fluid;
+
+/**
+ * Ulangan dihitung selesai bila berasal dari hardware, tersimpan utuh, dihentikan
+ * normal, memuat Ah, dan mencapai target durasi bila target ditetapkan.
+ */
+function isCompleted(s, plan) {
+  const target = s.metadata?.targetDurationMin;
+  return !s.simulated && !s.storageErrors?.length && s.stopReason === "MANUAL" && s.ah > 0 &&
+    s.metadata.repetition <= plan.repetitions && (!Number.isFinite(target) || s.durationSec >= 0.95 * 60 * target);
+}
 
 export function initAnalysis() {
   bindSeg($("cmpMetricSeg"), ({ metric: m }) => { metric = m; drawChart(); });
@@ -67,9 +77,7 @@ function renderMatrix() {
     const body = plan.cellSpacingMm.map((spacing) => {
       const cells = plan.loadVariantCounts.map((r) => {
         const runs = state.sessions.filter((s) => sameConfig(s, r, spacing, fluid));
-        // Progres hanya menghitung sesi hardware; sesi simulasi tetap bisa dibuka.
-        const reps = new Set(runs.filter((s) => !s.simulated && !s.storageErrors?.length &&
-          s.stopReason === "MANUAL" && s.ah > 0 && s.metadata.repetition <= plan.repetitions).map((s) => Number(s.metadata.repetition)));
+        const reps = new Set(runs.filter((s) => isCompleted(s, plan)).map((s) => Number(s.metadata.repetition)));
         done += Math.min(reps.size, plan.repetitions);
         const cls = reps.size >= plan.repetitions ? "done" : reps.size ? "partial" : runs.length ? "sim" : "none";
         const dots = Array.from({ length: plan.repetitions }, (_, i) => `<i class="${reps.has(i + 1) ? "on" : ""}"></i>`).join("");
@@ -80,7 +88,7 @@ function renderMatrix() {
     }).join("");
     return `<table class="table matrix">${head}<tbody>${body}</tbody></table>`;
   }).join("");
-  setText("planProgress", `· ${done}/${total} ulangan hardware dengan Ah > 0 dan penghentian normal`);
+  setText("planProgress", `· ${done}/${total} ulangan hardware selesai, berisi Ah, dan mencapai target durasi`);
 }
 
 function renderPicker() {
@@ -128,7 +136,14 @@ async function toggleSession(id, forceOn = false) {
 function drawChart() {
   const m = METRICS[metric];
   const entries = [...selected.entries()].filter(([id]) => cache.has(id));
+  $("cmpLegend").innerHTML = entries.map(([id, slot]) =>
+    `<span><i style="background:var(--s${slot + 1})"></i>${escapeHtml(id)} · ${escapeHtml(configText(cache.get(id).metadata))}</span>`).join("");
+  const legacy = entries.filter(([id]) => cache.get(id).research?.status === "LEGACY_UNVERIFIED").map(([id]) => id);
+  setText("cmpNote", legacy.length ? `${legacy.join(", ")} direkam versi lama: arus memakai nilai mentah dengan tanda asli sensor, dan suhunya belum disaring. ` +
+    "Bandingkan setelah sesi itu diolah ulang." : "");
   $("cmpEmpty").hidden = entries.length > 0;
+  const lastMinute = Math.max(0, ...entries.map(([id]) => (cache.get(id).points.at(-1)?.t ?? 0) / 60));
+  const tickDigits = lastMinute < 2 ? 2 : lastMinute < 20 ? 1 : 0;
   chart?.destroy();
   chart = makeChart($("cmpChart"), entries.map(([id, slot]) => {
     const s = cache.get(id);
@@ -139,7 +154,7 @@ function drawChart() {
     yTitle: m.unit,
     unit: m.unit,
     options: {
-      scales: { x: { min: 0, max: Math.max(0, ...entries.map(([id]) => (cache.get(id).points.at(-1)?.t ?? 0) / 60)) || undefined, ticks: { callback: (v) => `${+v.toFixed(1)} mnt` } } },
+      scales: { x: { min: 0, max: lastMinute || undefined, ticks: { callback: (v) => `${+v.toFixed(tickDigits)} mnt` } } },
       plugins: { tooltip: { callbacks: { title: (items) => `Menit ke-${items[0].parsed.x.toFixed(1)}` } } }
     }
   });
@@ -154,7 +169,7 @@ function drawChart() {
       <td>${escapeHtml(configText(s.metadata))}</td>
       <td class="num">${duration(st.durationSec)}</td>
       <td class="num">${num(st.tMax, 1)} °C</td>
-      <td class="num">${st.tRise === null ? "--" : `+${num(st.tRise, 1)} °C`}</td>
+      <td class="num">${st.tRise === null ? "--" : `${st.tRise > 0 ? "+" : ""}${num(st.tRise, 1)} °C`}</td>
       <td class="num">${num(st.dtMax, 2)} °C</td>
       <td class="num">${num(st.dvMax, 0)} mV</td>
       <td class="num">${num(st.wh, 1)} Wh</td>

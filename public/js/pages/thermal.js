@@ -1,15 +1,23 @@
-// Halaman Termal: distribusi suhu per sel dan keseragaman pendinginan (ΔT).
-// Untuk BTMS berbasis Loop Heat Pipe, ΔT antar sel adalah indikator utama
-// seberapa merata panas dibuang.
+// Halaman Termal: distribusi suhu per sel, keseragaman pendinginan (ΔT), dan
+// kualitas keenam NTC. Untuk BTMS berbasis Loop Heat Pipe, ΔT antar sel adalah
+// indikator utama seberapa merata panas dibuang, sehingga hanya kanal yang
+// lolos validasi yang ikut dihitung.
 
 import { state } from "../store.js";
 import { num } from "../format.js";
-import { makeChart, lineDataset, seriesColor } from "../charts/factory.js";
+import { makeChart, makeLegend, lineDataset, seriesColor } from "../charts/factory.js";
 import { pushPoint, loadSeries, setWindow } from "../charts/streaming.js";
-import { $, setText, bindSeg } from "../ui.js";
+import { $, setText, bindSeg, escapeHtml, TEMP_STATUS } from "../ui.js";
+
+// Pembacaan yang digambar pada tren: lolos validasi, mentah, atau terfilter.
+const READINGS = { ct: "temperature", tr: "temperatureRaw", tf: "temperatureFiltered" };
 
 let trendChart = null;
 let deltaChart = null;
+let reading = "ct";
+
+const statusOf = (c) => TEMP_STATUS[c.temperatureStatus] ??
+  (Number.isFinite(c.temperature) ? TEMP_STATUS.NORMAL : { cls: "neutral", label: "Tidak ada data" });
 
 // Ramp sekuensial oranye, satu hue terang -> gelap (dingin -> panas).
 const RAMP = ["#fde3d3", "#f9a46f", "#f47230", "#c2490f", "#7c2a06"].map((h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)));
@@ -29,29 +37,46 @@ export function initThermal() {
   const series = state.chart?.series || {};
 
   trendChart = makeChart($("thTrendChart"), Array.from({ length: count }, (_, i) =>
-    lineDataset(`Sel ${i + 1}`, seriesColor(i), { fill: false, colorSlot: i, decimals: 1 })), { yTitle: "°C", unit: "°C" });
-  loadSeries(trendChart, Array.from({ length: count }, (_, i) => `ct${i}`), series);
+    lineDataset(`TT0${i + 1}`, seriesColor(i), { fill: false, colorSlot: i, decimals: 2 })), { yTitle: "°C", unit: "°C" });
+  const load = () => loadSeries(trendChart, trendChart.data.datasets.map((_, i) => reading + i), state.chart?.series || {});
+  load();
 
   deltaChart = makeChart($("thDeltaChart"), [lineDataset("ΔT", seriesColor(1), { colorSlot: 1, decimals: 2 })], { yTitle: "°C", unit: "°C" });
   loadSeries(deltaChart, ["dt"], series);
 
-  const legend = $("thLegend");
-  legend.innerHTML = trendChart.data.datasets.map((ds, i) =>
-    `<button data-i="${i}"><i style="background:${ds.borderColor}"></i>${ds.label}</button>`).join("");
-  legend.addEventListener("click", (e) => {
-    const btn = e.target.closest("button");
-    if (!btn) return;
-    const i = Number(btn.dataset.i);
-    const visible = trendChart.isDatasetVisible(i);
-    trendChart.setDatasetVisibility(i, !visible);
-    btn.classList.toggle("off", visible);
-    trendChart.update("none");
-  });
+  makeLegend($("thLegend"), trendChart);
+  bindSeg($("temperatureMode"), ({ mode }) => { reading = mode; load(); });
 
   bindSeg($("thWindowSeg"), ({ window }) => {
     setWindow(trendChart, Number(window));
     setWindow(deltaChart, Number(window));
   });
+}
+
+const signed = (v, digits) => (Number.isFinite(v) ? `${v > 0 ? "+" : ""}${num(v, digits)}` : "--");
+
+function renderTable(d) {
+  const meaning = state.config?.sensorReasons ?? {};
+  $("thermalTable").innerHTML = d.cells.map((c) => {
+    const status = statusOf(c);
+    const reasons = [...c.temperatureReasons ?? [], ...c.temperatureNotes ?? []].map((r) => meaning[r] ?? r).join(", ");
+    return `<tr>
+      <td><b>TT0${c.index}</b></td>
+      <td class="num">${num(c.temperatureRaw, 2)}</td>
+      <td class="num">${num(c.temperature, 2)}</td>
+      <td class="num">${num(c.temperatureFiltered, 2)}</td>
+      <td class="num">${signed(c.riseC, 2)}</td>
+      <td class="num">${signed(c.rateCPerSec, 2)}</td>
+      <td class="num">${c.validCount ?? "--"} / ${c.invalidCount ?? "--"}</td>
+      <td><span class="badge ${status.cls}">${status.label}</span></td>
+      <td class="wrap">${escapeHtml(reasons || "—")}${c.spikeCount ? ` <span class="muted">${c.spikeCount} lonjakan</span>` : ""}</td>
+    </tr>`;
+  }).join("");
+  const { alarmMax, alarmSensor, alarmUncertain } = d.temp;
+  const chip = $("alarmTemperature");
+  setText("alarmTemperature", Number.isFinite(alarmMax)
+    ? `Suhu untuk alarm ${num(alarmMax, 1)} °C · TT0${alarmSensor}${alarmUncertain ? " · meragukan" : ""}` : "Suhu untuk alarm tidak tersedia");
+  chip.classList.toggle("warn", alarmUncertain === true || !Number.isFinite(alarmMax));
 }
 
 export function renderThermal(d) {
@@ -62,11 +87,14 @@ export function renderThermal(d) {
   const dT = Number.isFinite(d.temp.max) && Number.isFinite(d.temp.min) ? d.temp.max - d.temp.min : null;
 
   setText("thMax", Number.isFinite(d.temp.max) ? `${num(d.temp.max, 1)} °C` : "--");
-  setText("thMaxSensor", d.temp.maxSensor ? `Sel ${d.temp.maxSensor}` : "");
+  setText("thMaxSensor", d.temp.maxSensor ? `TT0${d.temp.maxSensor}` : "");
   setText("thMin", Number.isFinite(d.temp.min) ? `${num(d.temp.min, 1)} °C` : "--");
-  setText("thMinSensor", d.temp.minSensor ? `Sel ${d.temp.minSensor}` : "");
+  setText("thMinSensor", d.temp.minSensor ? `TT0${d.temp.minSensor}` : "");
   setText("thDelta", dT === null ? "--" : `${num(dT, 2)} °C`);
+  setText("thDeltaNote", d.temp.restSpread >= state.config?.temperature?.plausibility?.restSpreadWarnC
+    ? "saat istirahat, dipengaruhi offset NTC" : "keseragaman");
   setText("thAvg", Number.isFinite(d.temp.avg) ? `${num(d.temp.avg, 1)} °C` : "--");
+  setText("thValid", `${temps.length}/${d.cells.length} sensor valid`);
   setText("thLimit", Number.isFinite(ot) ? `${num(ot, 0)} °C` : "--");
   setText("thMargin", Number.isFinite(ot) && Number.isFinite(d.temp.max) ? `sisa ${num(ot - d.temp.max, 1)} °C` : "");
 
@@ -81,7 +109,7 @@ export function renderThermal(d) {
     setText("heatHi", `${hi} °C`);
     const avg = temps.reduce((a, b) => a + b, 0) / temps.length;
     row.innerHTML = d.cells.map((c) => {
-      if (!Number.isFinite(c.temperature)) return `<div class="heat null"><span class="heat-name">Sel ${c.index}</span><strong>--</strong><span class="heat-dev">${c.temperatureValid === false ? "NTC tidak valid" : "tidak ada data"}</span></div>`;
+      if (!Number.isFinite(c.temperature)) return `<div class="heat null"><span class="heat-name">Sel ${c.index}</span><strong>--</strong><span class="heat-dev">${statusOf(c).label}</span></div>`;
       const { bg, light } = heatColor((c.temperature - lo) / (hi - lo));
       const dev = c.temperature - avg;
       const tag = c.index === d.temp.maxSensor ? `<span class="heat-tag">Terpanas</span>` : "";
@@ -93,6 +121,7 @@ export function renderThermal(d) {
     }).join("");
   }
 
-  pushPoint(trendChart, d.tServerMs, d.cells.map((c) => c.temperature));
+  renderTable(d);
+  pushPoint(trendChart, d.tServerMs, d.cells.map((c) => c[READINGS[reading]]));
   pushPoint(deltaChart, d.tServerMs, [dT]);
 }

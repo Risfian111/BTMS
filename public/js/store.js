@@ -97,10 +97,12 @@ function pushChartPoint(d) {
   push("pw", d.pack.power);
   push("wh", d.pack.whSession);
   push("ah", d.pack.ahSession);
-  push("vb", d.pack.cellSumBms);
-  push("ia", d.current?.raw);
-  push("ie", d.current?.compensated);
-  push("ib", d.current?.bms);
+  push("vi", d.pack.voltageIna ?? null);
+  push("vb", d.pack.cellSumBms ?? null);
+  // Ketiga kanal arus: discharge positif, sama dengan buffer server.
+  push("ia", d.current?.rawNormalized ?? null);
+  push("ie", d.current?.compensatedNormalized ?? null);
+  push("ib", d.current?.bms ?? null);
   push("soc", d.pack.socIndicative);
   push("tmin", d.temp.min);
   push("tmax", d.temp.max);

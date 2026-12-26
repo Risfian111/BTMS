@@ -1,24 +1,23 @@
 import { state } from "../store.js";
 import { num } from "../format.js";
-import { makeChart, lineDataset, seriesColor } from "../charts/factory.js";
+import { makeChart, makeLegend, lineDataset, seriesColor } from "../charts/factory.js";
 import { pushPoint, loadSeries, setWindow } from "../charts/streaming.js";
-import { $, setText, bindSeg, overallLabel } from "../ui.js";
-import { renderCellCards, packVoltageSource } from "./overview.js";
+import { $, setText, bindSeg, overallLabel, TEMP_STATUS } from "../ui.js";
+import { renderCellCards } from "./overview.js";
 
 let deviationChart = null;
 let trendChart = null;
 let imbalance = null;
 let focusCell = null;
 
-/** Status satu sel terhadap ambang OV/UV, dipakai di kartu dan tabel. */
-export function cellLevel(c, th) {
+/** Status satu sel terhadap ambang yang sama dengan server (config.warning). */
+export function cellLevel(c, th, warning) {
   // Kanal tidak valid ditandai eksplisit; jangan tampil seperti nilai normal.
   if (c.voltageValid === false || !Number.isFinite(c.voltage)) return { text: "Tidak valid", cls: "warn" };
   if (!th) return { text: "--", cls: "neutral" };
   if (c.voltage >= th.cellOverVoltage) return { text: "Tinggi", cls: "crit" };
   if (c.voltage <= th.cellUnderVoltage) return { text: "Rendah", cls: "crit" };
-  const band = (th.cellOverVoltage - th.cellUnderVoltage) * (1 - th.warningRatio);
-  if (c.voltage >= th.cellOverVoltage - band || c.voltage <= th.cellUnderVoltage + band) return { text: "Perhatian", cls: "warn" };
+  if (warning && (c.voltage >= warning.ov || c.voltage <= warning.uv)) return { text: "Perhatian", cls: "warn" };
   return { text: "Normal", cls: "good" };
 }
 
@@ -53,19 +52,7 @@ export function initCells() {
   loadSeries(imbalance, ["dv"], state.chart.series);
   loadSeries(trendChart, Array.from({ length: count }, (_, i) => `cv${i}`), state.chart?.series || {});
 
-  // Legenda interaktif: klik untuk sembunyikan/tampilkan seri.
-  const legend = $("cellLegend");
-  legend.innerHTML = trendChart.data.datasets.map((ds, i) =>
-    `<button data-i="${i}"><i style="background:${ds.borderColor}"></i>${ds.label}</button>`).join("");
-  legend.addEventListener("click", (e) => {
-    const btn = e.target.closest("button");
-    if (!btn) return;
-    const i = Number(btn.dataset.i);
-    const visible = trendChart.isDatasetVisible(i);
-    trendChart.setDatasetVisibility(i, !visible);
-    btn.classList.toggle("off", visible);
-    trendChart.update("none");
-  });
+  makeLegend($("cellLegend"), trendChart);
 
   bindSeg($("cellWindowSeg"), ({ window }) => {
     setWindow(trendChart, Number(window));
@@ -99,13 +86,19 @@ export function renderCells(d) {
   const valid = d.cells.map((c) => c.voltage).filter(Number.isFinite);
   const mean = valid.length ? valid.reduce((a, b) => a + b, 0) / valid.length : null;
 
-  setText("cellPagePack", `${num(d.pack.voltage, 2)} V${d.pack.voltageSource === "cell_sum" ? " (Σ sel)" : ""}`);
-  $("cellPagePack")?.setAttribute("title", packVoltageSource(d.pack).title);
-  setText("cellPageDelta", Number.isFinite(d.voltage.delta) ? `${num(d.voltage.delta * 1000, 0)} mV` : "--");
-  setText("cellDeviationSummary", mean === null ? "--" : `${num(mean, 3)} V`);
+  const mv = (v, digits = 1) => Number.isFinite(v) ? num(v * 1000, digits, " mV") : "--";
+  const { pack } = d;
+  const ina = pack.voltageIna ?? (d.source === "mqtt" ? null : pack.voltage);
+  setText("cellPagePack", num(ina, 2, " V"));
+  setText("cellPagePackNote", ina === null ? "tidak valid" : "terukur di terminal pack");
+  setText("cellPageBms", num(pack.cellSumBms, 2, " V"));
+  setText("cellPagePackDelta", mv(pack.deltaV, 0));
+  setText("cellPagePackDeltaNote", d.current?.magnitude > 1 ? "termasuk jatuh tegangan kabel" : "");
+  setText("cellPageDelta", mv(d.voltage.delta, 0));
+  setText("cellPageDeltaNote", d.voltage.maxCell ? `VT0${d.voltage.maxCell} tertinggi, VT0${d.voltage.minCell} terendah` : "");
+  setText("cellDeviationSummary", num(mean, 3, " V"));
+  setText("cellStats", `σ ${mv(d.voltage.std)} · ${valid.length}/${d.cells.length} sel valid`);
   setText("cellPageState", overallLabel(d.status));
-  const mv = v => Number.isFinite(v) ? num(v * 1000, 1, " mV") : "--";
-  setText("cellStats", `σ ${mv(d.voltage.std)} · Δ pack INA/JK ${mv(d.pack.deltaV)} · ${valid.length}/${d.cells.length} sel valid`);
   pushPoint(imbalance, d.tServerMs, [d.voltage.delta]);
 
   const cards = $("cellPageCards");
@@ -114,21 +107,22 @@ export function renderCells(d) {
 
   const tbody = $("cellTable");
   if (tbody) tbody.innerHTML = d.cells.map((c) => {
-    const st = cellLevel(c, th);
+    const st = cellLevel(c, th, state.config?.warning);
+    const temp = TEMP_STATUS[c.temperatureStatus];
     const dev = Number.isFinite(c.voltage) && mean !== null ? (c.voltage - mean) * 1000 : null;
     return `<tr>
       <td><b>VT0${c.index}</b></td>
       <td class="num">${num(c.voltage, 3)} V</td>
-      <td class="num">${dev === null ? "--" : `${dev >= 0 ? "+" : ""}${dev.toFixed(1)} mV`}</td>
+      <td class="num">${dev === null ? "--" : `${dev > 0 ? "+" : ""}${num(dev, 1)} mV`}</td>
       <td class="num">${mv(c.changeV)}</td><td class="num">${mv(c.sagV)}</td><td class="num">${mv(c.recoveryV)}</td>
-      <td class="num">${Number.isFinite(c.temperature) ? `${num(c.temperature, 1)} °C` : `<span class="badge warn">Tidak valid</span>`}</td>
+      <td class="num">${Number.isFinite(c.temperature) ? `${num(c.temperature, 1)} °C` : `<span class="badge ${temp?.cls ?? "warn"}">${temp?.label ?? "Tidak valid"}</span>`}</td>
       <td><span class="badge ${st.cls}">${st.text}</span></td>
     </tr>`;
   }).join("");
 
   if (deviationChart) {
     const accent = seriesColor(0);
-    deviationChart.data.labels = d.cells.map((c) => `Sel ${c.index}`);
+    deviationChart.data.labels = d.cells.map((c) => `VT0${c.index}`);
     deviationChart.data.datasets[0].data = d.cells.map((c) => Number.isFinite(c.voltage) && mean != null ? (c.voltage - mean) * 1000 : null);
     deviationChart.data.datasets[0].backgroundColor = d.cells.map((c) => c.index === d.voltage.maxCell ? seriesColor(1) : accent);
     deviationChart.update("none");

@@ -24,7 +24,7 @@ export function freshness() {
   return { kind: "live", age };
 }
 
-function ago(ms) {
+export function ago(ms) {
   const sec = Math.round(ms / 1000);
   if (sec < 60) return `${sec} dtk`;
   if (sec < 3600) return `${Math.round(sec / 60)} mnt`;
