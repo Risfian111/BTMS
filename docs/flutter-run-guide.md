@@ -1,59 +1,40 @@
-# Flutter Run Guide
+# Menjalankan Aplikasi Flutter
 
-## 1. Start the backend simulation
+Aplikasi BTMS Monitor menampilkan data dari server BTMS pada ponsel atau desktop. Aplikasi tidak menerima data langsung dari ESP32-S3, sehingga server harus berjalan.
 
-From the backend root:
+## 1. Menyalakan server
 
 ```powershell
-cd "C:\Users\ACER\Downloads\Dashboard_LHP_rapi\Dashboard LHP\btms-dashboard"
-npm run sim:win
+npm start          # data perangkat
+npm run sim        # data simulasi, untuk mencoba tampilan
 ```
 
-This is the correct Windows command. The shorter Unix-style command fails in PowerShell because `SIM=1` is not recognized in Windows CMD/PowerShell.
+Jalankan dari folder proyek. Data simulasi diberi tanda dan disimpan terpisah.
 
-Then confirm the backend is live:
-
-```powershell
-Invoke-WebRequest -UseBasicParsing http://localhost:3000/api/health
-```
-
-## 2. Run the Flutter app
-
-From the Flutter project directory:
+## 2. Menjalankan aplikasi
 
 ```powershell
-cd "C:\Users\ACER\Downloads\Dashboard_LHP_rapi\Dashboard LHP\btms-dashboard\aplikasi\battery_monitoring_app"
+cd aplikasi\battery_monitoring_app
 flutter pub get
-flutter run -d windows
+flutter run -d windows      # atau -d chrome
 ```
 
-For web:
+Untuk ponsel Android, pasang Android SDK command-line tools dan setujui lisensinya dengan `flutter doctor --android-licenses`, lalu jalankan `flutter run` dengan ponsel tersambung.
 
-```powershell
-flutter run -d chrome
-```
+## 3. Alamat server
 
-## 3. Backend host configuration
+Aplikasi meminta alamat server saat pertama kali dibuka. Alamat dapat diganti pada halaman Pengaturan.
 
-The app is configured for:
+| Tempat aplikasi berjalan | Alamat |
+|---|---|
+| Laptop yang sama dengan server | `localhost` |
+| Emulator Android | `10.0.2.2` |
+| Ponsel pada WiFi yang sama | Alamat IPv4 laptop, dari perintah `ipconfig` |
 
-- desktop/web: `http://localhost:3000`
-- Android emulator: `http://10.0.2.2:3000`
-- device testing: `http://<host-ip>:3000`
+Port 3000 ditambahkan otomatis bila tidak ditulis. Bila ponsel tidak dapat tersambung, izinkan Node.js pada Windows Defender Firewall untuk jaringan **Private**, dan pastikan `BTMS_HOST` bukan `127.0.0.1`.
 
-## 4. Production notes
+## 4. Batasan
 
-- Keep the backend in live mode when monitoring real hardware.
-- Keep the simulation script for UI and contract validation only.
-- Do not treat simulation data as real hardware readings.
-
-## 5. Testing commands
-
-```powershell
-flutter analyze
-flutter test
-```
-
-## 6. Known environment gap
-
-The Android toolchain still requires Android SDK command-line tools and license acceptance before device-level validation can be completed on the emulator.
+- Aplikasi hanya memantau dan menandai kejadian sudah dilihat. Memulai sesi, ekspor, dan pengolahan ulang dilakukan di dashboard web.
+- Notifikasi hanya muncul selama aplikasi terbuka.
+- Login server belum didukung, sehingga aplikasi tidak dapat dipakai melalui Cloudflare Tunnel atau dengan `BTMS_AUTH_ALL=1`.

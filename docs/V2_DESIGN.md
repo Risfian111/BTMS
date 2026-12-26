@@ -1,5 +1,7 @@
 # BTMS V2 — Desain & Kontrak Antarmuka
 
+> **Arsip rancangan.** Sebagian isinya tidak dipakai atau sudah diganti, antara lain konvensi discharge negatif dan resistor 6.8 Ω. Susunan yang berlaku ada pada [SYSTEM_ARCHITECTURE.md](SYSTEM_ARCHITECTURE.md), dan metode pengolahan data ada pada [DATA_PROCESSING_METHOD.md](DATA_PROCESSING_METHOD.md).
+
 Dokumen ini adalah **kontrak** antara modul-modul V2. Setiap modul yang
 dibangun paralel WAJIB mematuhi bentuk data, nama fungsi, rute API, dan
 nama kolom di sini. Bila sebuah kontrak harus berubah, ubah dokumen ini

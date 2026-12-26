@@ -1,76 +1,32 @@
-# Flutter Architecture
+# Arsitektur Aplikasi Flutter
 
-## High-level structure
+Aplikasi berada pada `aplikasi/battery_monitoring_app` dan membaca server melalui Socket.IO yang sama dengan dashboard web.
 
-The Flutter workspace is located at:
+## 1. Susunan kode
 
-- `aplikasi/battery_monitoring_app`
+| Berkas | Tugas |
+|---|---|
+| `lib/main.dart` | Memuat pengaturan, tema, dan kerangka aplikasi |
+| `lib/core/controller.dart` | Koneksi Socket.IO, keadaan data, dan deret waktu 20 menit terakhir |
+| `lib/core/models.dart` | Membaca payload server menjadi objek |
+| `lib/core/settings.dart` | Alamat server, tema, dan notifikasi yang disimpan di perangkat |
+| `lib/core/format.dart` | Format angka |
+| `lib/pages/` | Halaman Ringkasan, Sel, Termal, Daya, Proteksi, dan Pengaturan |
+| `lib/ui/` | Tema, kartu, dan grafik |
 
-The project now follows a minimal modular structure:
+## 2. Aturan
 
-```text
-lib/
-  main.dart
-  core/
-    config/
-      app_config.dart
-    models/
-      btms_telemetry.dart
-    services/
-      btms_controller.dart
-      btms_socket_service.dart
-    theme/
-      app_theme.dart
-  features/
-    dashboard/
-      dashboard_screen.dart
-      widgets/
-        metric_card.dart
-```
+1. Aplikasi menampilkan hasil server dan tidak menghitung ulang arus, Ah, atau status proteksi.
+2. Arah arus mengikuti `current.direction` dari server, bukan ditebak dari tandanya.
+3. Kanal tanpa data ditampilkan `--` dan tidak dianggap normal.
+4. Data dianggap basi setelah 5 detik tanpa sampel, sama seperti dashboard web.
+5. Batas proteksi dan kapasitas dibaca dari konfigurasi server.
 
-## Architectural choices
+## 3. Event yang dipakai
 
-### 1. Separation of concerns
+| Arah | Event |
+|---|---|
+| Diterima | `snapshot`, `telemetry`, `link`, `session`, `event`, `events`, `notice` |
+| Dikirim | `event:acknowledge` |
 
-- `BtmsTelemetry` is the model layer for payload parsing.
-- `BtmsSocketService` owns the realtime connection and event listeners.
-- `BtmsController` merges socket status and telemetry into the UI-facing state.
-- `DashboardScreen` renders screens and navigation without embedding business logic.
-
-### 2. Backend contract compatibility
-
-The new model intentionally matches the verified backend payload:
-
-- `pack.voltage`
-- `pack.current`
-- `pack.power`
-- `pack.ahSession`
-- `pack.whSession`
-- `pack.socIndicative`
-- `voltage.min/max/delta`
-- `temp.min/max/avg`
-- `cells[]`
-- `status.overall`
-
-### 3. Runtime configuration
-
-The config uses a host strategy:
-
-- `http://localhost:3000` for local desktop/web
-- `http://10.0.2.2:3000` for Android emulator
-- `http://<host-ip>:3000` for physical devices
-
-This is intentionally separated from the UI so the backend address can change without editing every screen.
-
-## Runtime mode handling
-
-The backend exposes simulation mode through the Node app. The active project uses:
-
-- `npm run sim:win` for Windows simulation mode
-- the `/api/health` endpoint to verify the live backend state
-
-The Flutter app marks the connection state as LIVE or SIMULATION based on the backend link payload and current runtime state.
-
-## Current limitation
-
-This is an implementation foundation, not a final pixel-perfect reproduction of the missing Stitch design. Once the authentic screen exports are available, the themed panels, spacing, and typography can be refined to match the original source.
+Tombol tes koneksi memanggil `GET /api/health`.

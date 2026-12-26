@@ -1,76 +1,32 @@
-# Flutter Testing Report
+# Laporan Uji Aplikasi Flutter
 
-## Environment verification
+Diperiksa pada 26 Desember 2026 dengan Flutter 3.41.4 di Windows 11.
 
-### Flutter SDK
+| Pemeriksaan | Hasil |
+|---|---|
+| `flutter analyze` | Tidak ada temuan |
+| `flutter test` | 10 uji lulus |
+| Tampilan halaman pada ukuran ponsel | Kelima halaman termuat tanpa luapan (uji widget) |
+| Pemasangan pada ponsel Android | **Belum diuji** |
+| Koneksi ke perangkat nyata | **Belum diuji** |
 
-Command run:
+Cakupan uji:
 
-```bash
-flutter --version
-flutter doctor -v
-```
+1. Payload server dibaca dengan benar, termasuk kanal yang kosong.
+2. Status sel dan batas perhatian sama dengan dashboard web.
+3. Arah arus mengikuti server dan tidak ditebak dari tandanya.
+4. Kanal tanpa data tidak tampak normal.
+5. Batas dan kapasitas memakai konfigurasi server.
+6. Alarm, gangguan, dan trip dibedakan pada riwayat.
+7. Label sesi memakai jumlah wirewound.
+8. Alamat server dilengkapi secara otomatis.
+9. Aplikasi meminta alamat server saat pertama kali dibuka.
+10. Kelima halaman menampilkan payload server pada layar ponsel.
 
-Result:
-
-- Flutter 3.41.4 stable is installed.
-- Windows desktop and Chrome targets are available.
-- Android toolchain is present but not fully configured: the Android command-line tools are missing, so Android build validation remains limited.
-
-### Backend runtime check
-
-Command run:
-
-```bash
-cd C:\Users\ACER\Downloads\Dashboard_LHP_rapi\Dashboard LHP\btms-dashboard
-npm run sim:win
-```
-
-This succeeded in the current Windows environment. The default `npm run sim` script uses Unix-style `SIM=1`, which fails in PowerShell on Windows and is therefore not the correct command here.
-
-Then a live health check was run:
+Uji ulang:
 
 ```powershell
-Invoke-WebRequest -UseBasicParsing http://localhost:3000/api/health
-```
-
-The endpoint returned:
-
-```json
-{
-  "ok": true,
-  "server": "1.0",
-  "uptimeSec": 11,
-  "link": {
-    "state": "ONLINE",
-    "port": "SIMULATOR",
-    "simulated": true,
-    "rateHz": 0.99
-  },
-  "session": {
-    "active": false,
-    "lastSummary": null
-  }
-}
-```
-
-## Flutter validation
-
-Command run:
-
-```bash
-cd aplikai/battery_monitoring_app
+cd aplikasi\battery_monitoring_app
 flutter analyze
 flutter test
 ```
-
-Result:
-
-- `flutter analyze`: No issues found
-- `flutter test`: 3 tests passed
-
-## Outstanding limitations
-
-- The project still does not have a valid Stitch source for screen-by-screen visual parity.
-- The Android toolchain needs command-line tools and SDK license acceptance before full Android device validation can be completed.
-- The app foundation is functional but not yet final-polished to the original design.

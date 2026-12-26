@@ -1,17 +1,14 @@
-# battery_monitoring_app
+# BTMS Monitor
 
-A new Flutter project.
+Aplikasi pemantau baterai BTMS-LHP untuk ponsel dan desktop. Aplikasi membaca server BTMS melalui Socket.IO dan memerlukan server yang sedang berjalan.
 
-## Getting Started
+```powershell
+flutter pub get
+flutter run -d windows
+```
 
-This project is a starting point for a Flutter application.
+- Cara menjalankan dan mengisi alamat server: [flutter-run-guide.md](../../docs/flutter-run-guide.md)
+- Susunan kode: [flutter-architecture.md](../../docs/flutter-architecture.md)
+- Hasil uji: [flutter-testing-report.md](../../docs/flutter-testing-report.md)
 
-A few resources to get you started if this is your first Flutter project:
-
-- [Learn Flutter](https://docs.flutter.dev/get-started/learn-flutter)
-- [Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
-- [Flutter learning resources](https://docs.flutter.dev/reference/learning-resources)
-
-For help getting started with Flutter development, view the
-[online documentation](https://docs.flutter.dev/), which offers tutorials,
-samples, guidance on mobile development, and a full API reference.
+Aplikasi hanya memantau. Aplikasi tidak dapat memutus arus atau mengendalikan sesi.

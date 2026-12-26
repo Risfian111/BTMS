@@ -1,5 +1,7 @@
 # Stitch Design Audit
 
+> **Arsip.** Catatan ini dibuat sebelum aplikasi Flutter memiliki tampilannya sekarang.
+
 ## Status
 
 This environment does not expose a Stitch MCP or any Google Stitch project integration. The workspace search for `stitch` returned only generic Flutter starter comments and no actual Stitch project artifacts, project metadata, screen exports, or design tokens.

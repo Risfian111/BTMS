@@ -1,5 +1,7 @@
 # Flutter Implementation Plan
 
+> **Arsip rencana awal.** Keadaan aplikasi sekarang ada pada [flutter-architecture.md](flutter-architecture.md).
+
 ## Goal
 
 Implement a modular Flutter dashboard that consumes the verified BTMS backend and matches the backend data contract while remaining ready for exact Stitch alignment when the design source becomes available.
@@ -8,7 +10,7 @@ Implement a modular Flutter dashboard that consumes the verified BTMS backend an
 
 ### Backend project
 
-- Root backend: `C:\Users\ACER\Downloads\Dashboard_LHP_rapi\Dashboard LHP\btms-dashboard`
+- Root backend: folder utama proyek
 - Runtime: Node.js + Express + Socket.IO
 - Main entry: `server/server.js`
 - API router: `server/routes/api.js`

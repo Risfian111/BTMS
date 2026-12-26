@@ -1,5 +1,7 @@
 # BTMS Dashboard Architecture
 
+> **Arsip versi 1.** Dokumen ini hanya menggambarkan jalur serial lama. Susunan yang berlaku ada pada [SYSTEM_ARCHITECTURE.md](SYSTEM_ARCHITECTURE.md).
+
 ```text
 Arduino Mega
     |
