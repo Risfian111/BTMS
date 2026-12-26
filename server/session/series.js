@@ -78,15 +78,15 @@ const maxOf = (arr, k) => {
   return vals.length ? vals.reduce((a,b) => Math.max(a,b)) : null;
 };
 
-function readSessionSeries(filePath, { cellCount = 6, maxPoints = 400 } = {}) {
+function readSessionSeries(filePath, { config, maxPoints = 400 }) {
   const { rows } = parseCsv(fs.readFileSync(filePath, 'utf8'));
-  const { results, legacy } = research(rows, require('../../config').get());
-  const samples = rows.map((r) => sample(r, cellCount)).filter((s) => s.t !== null);
+  const { results, legacy, resistance } = research(rows, config);
+  const samples = rows.map((r) => sample(r, config.derived.cellCount)).filter((s) => s.t !== null);
   const first = samples[0];
   const last = samples[samples.length - 1];
   const firstT = samples.find((s) => s.tmax !== null)?.tmax ?? null;
   return {
-    research: { status:legacy ? 'LEGACY_UNVERIFIED' : 'PROCESSED', results },
+    research: { status:legacy ? 'LEGACY_UNVERIFIED' : 'PROCESSED', results, resistance },
     stats: {
       samples: samples.length,
       durationSec: last ? last.t : 0,

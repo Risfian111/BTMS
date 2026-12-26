@@ -8,38 +8,54 @@ const { pipeline } = require('node:stream/promises');
 const xml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
 const rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 const drawing = 'http://schemas.openxmlformats.org/drawingml/2006';
-const colors = ['1463AA','D55728','138262','7F49B2','BB3153','836821'];
+// Warna seri sama dengan dashboard: INA226 biru, JK BMS oranye, INA226 EST toska.
+const colors = ['257DE0','F47230','00B894','F2A600','EE7FAC','008A17'];
+const INK = '1F2933';
+const MUTED = '5B6673';
+const RULE = 'E1E5EA';
 const escape = s => s.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
 const relations = (type, targets) => xml +
   '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
   targets.map((target,k) => `<Relationship Id="rId${k+1}" Type="${rel}/${type}" Target="${target}"/>`).join('') +
   '</Relationships>';
 
-function title(text) {
-  return '<c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="id-ID" sz="1150" b="1"/>' +
+const fill = color => `<a:solidFill><a:srgbClr val="${color}"/></a:solidFill>`;
+const line = color => `<c:spPr><a:ln w="9525">${fill(color)}</a:ln></c:spPr>`;
+const style = (size, bold, color) => `sz="${size}" b="${bold}">${fill(color)}<a:latin typeface="Arial"/>`;
+
+function title(text, size, bold, color) {
+  return '<c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="id-ID" '+style(size,bold,color)+'</a:rPr>' +
     '<a:t>'+escape(text)+'</a:t></a:r></a:p></c:rich></c:tx><c:overlay val="0"/></c:title>';
 }
 
-function axis(id, other, position, label) {
-  return `<c:valAx><c:axId val="${id}"/><c:scaling><c:orientation val="minMax"/></c:scaling>` +
-    `<c:delete val="0"/><c:axPos val="${position}"/>` + (position === 'l' ? '<c:majorGridlines/>' : '') +
-    title(label) + '<c:numFmt formatCode="General" sourceLinked="0"/><c:tickLblPos val="low"/>' +
-    `<c:crossAx val="${other}"/><c:crosses val="min"/></c:valAx>`;
+function axis(id, other, position, label, { min, max, unit } = {}) {
+  const bound = (tag,value) => Number.isFinite(value) ? `<c:${tag} val="${value}"/>` : '';
+  return `<c:valAx><c:axId val="${id}"/><c:scaling><c:orientation val="minMax"/>${bound('max',max)}${bound('min',min)}</c:scaling>` +
+    `<c:delete val="0"/><c:axPos val="${position}"/>` + (position === 'l' ? `<c:majorGridlines>${line(RULE)}</c:majorGridlines>` : '') +
+    title(label,900,0,MUTED) + '<c:numFmt formatCode="General" sourceLinked="0"/>' +
+    '<c:majorTickMark val="none"/><c:minorTickMark val="none"/><c:tickLblPos val="low"/>' + line(position === 'l' ? RULE : 'B8C0C9') +
+    `<c:crossAx val="${other}"/><c:crosses val="min"/><c:crossBetween val="midCat"/>${bound('majorUnit',unit)}</c:valAx>`;
 }
 
-function chart({ name, unit, sheet, series }, count) {
+/** series: [kolom, label, nomor warna]. Tanpa nomor, warna mengikuti urutan. */
+function chart({ name, unit, sheet, series, scale }, count) {
   const range = col => `<c:numRef><c:f>'${sheet}'!$${col}$2:$${col}$${count+1}</c:f></c:numRef>`;
-  const lines = series.map(([col,label],k) =>
+  const lines = series.map(([col,label,color],k) =>
     `<c:ser><c:idx val="${k}"/><c:order val="${k}"/><c:tx><c:v>${escape(label)}</c:v></c:tx>` +
-    `<c:spPr><a:ln w="19050"><a:solidFill><a:srgbClr val="${colors[k]}"/></a:solidFill></a:ln></c:spPr>` +
+    `<c:spPr><a:ln w="19050" cap="rnd">${fill(colors[color ?? k])}<a:round/></a:ln></c:spPr>` +
     '<c:marker><c:symbol val="none"/></c:marker>' +
     `<c:xVal>${range('A')}</c:xVal><c:yVal>${range(col)}</c:yVal><c:smooth val="0"/></c:ser>`).join('');
   return xml + `<c:chartSpace xmlns:c="${drawing}/chart" xmlns:a="${drawing}/main" xmlns:r="${rel}">` +
-    '<c:chart>'+title(name)+'<c:plotArea><c:layout/><c:scatterChart><c:scatterStyle val="line"/>' +
+    '<c:roundedCorners val="0"/>' +
+    '<c:chart>'+title(name,1100,1,INK)+'<c:autoTitleDeleted val="0"/><c:plotArea><c:layout/><c:scatterChart><c:scatterStyle val="line"/>' +
     '<c:varyColors val="0"/>'+lines+'<c:axId val="1"/><c:axId val="2"/></c:scatterChart>' +
-    axis(1,2,'b','Waktu (s)')+axis(2,1,'l',unit) + '</c:plotArea>' +
-    '<c:legend><c:legendPos val="b"/><c:overlay val="0"/></c:legend>' +
-    '<c:plotVisOnly val="0"/><c:dispBlanksAs val="gap"/></c:chart></c:chartSpace>';
+    axis(1,2,'b','Waktu (s)')+axis(2,1,'l',unit,scale) + '</c:plotArea>' +
+    // Satu seri sudah dijelaskan oleh judul grafiknya.
+    (series.length > 1 ? '<c:legend><c:legendPos val="b"/><c:overlay val="0"/></c:legend>' : '') +
+    '<c:plotVisOnly val="0"/><c:dispBlanksAs val="gap"/></c:chart>' +
+    `<c:spPr>${fill('FFFFFF')}<a:ln w="9525">${fill(RULE)}</a:ln></c:spPr>` +
+    '<c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr '+style(900,0,MUTED)+'</a:defRPr></a:pPr>' +
+    '<a:endParaRPr lang="id-ID"/></a:p></c:txPr></c:chartSpace>';
 }
 
 function anchor(id) {
@@ -57,7 +73,7 @@ function anchor(id) {
 
 async function withCharts(buffer, output, { sheetId, count, charts }) {
   if (!count || !charts.length) {
-    output.end(buffer);
+    await pipeline([buffer], output);
     return;
   }
   const zip = await JSZip.loadAsync(buffer);
@@ -72,9 +88,10 @@ async function withCharts(buffer, output, { sheetId, count, charts }) {
     charts.map((_,k) => anchor(k+1)).join('')+'</xdr:wsDr>');
   charts.forEach((item,k) => zip.file('xl/'+chartFiles[k], chart(item,count)));
   const types = await zip.file('[Content_Types].xml').async('string');
-  const override = (part,type) => `<Override PartName="/xl/${part}" ContentType="application/vnd.openxmlformats-officedocument.drawing${type}+xml"/>`;
+  // Excel menolak seluruh workbook bila tipe konten bagian grafik keliru.
+  const override = (part,type) => `<Override PartName="/xl/${part}" ContentType="application/vnd.openxmlformats-officedocument.${type}+xml"/>`;
   zip.file('[Content_Types].xml', types.replace('</Types>',
-    override('drawings/drawing1.xml','') + chartFiles.map(f => override(f,'.chart')).join('') + '</Types>'));
+    override('drawings/drawing1.xml','drawing') + chartFiles.map(f => override(f,'drawingml.chart')).join('') + '</Types>'));
   await pipeline(zip.generateNodeStream({ type:'nodebuffer', compression:'DEFLATE', streamFiles:true }), output);
 }
 

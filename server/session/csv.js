@@ -15,6 +15,15 @@ const log = require('../util/logger');
 const { canonicalRow } = require('../export/csv-format');
 const { measurements, bit } = require('../export/measurements');
 
+const EVENT_COLUMNS = ['id', 't_start', 't_end', 'type', 'source', 'parameter', 'target', 'actual', 'unit', 'threshold',
+  'current_flowing', 'acknowledged', 'note', 'category', 'severity', 'uncertain', 'end_note'];
+
+// Tujuh kolom awal sama dengan versi lama. i_ina226 = arus mentah, discharge
+// positif, rata-rata pada window_s terakhir.
+const VALIDATION_COLUMNS = ['timestamp', 'v_ina226', 'v_reference', 'v_error_pct', 'i_ina226', 'i_reference', 'i_error_pct', 'note',
+  'i_ina226_est', 'i_est_error_pct', 'i_bms', 'i_bms_error_pct', 'v_bms', 'v_bms_error_pct',
+  'i_ina226_std', 'i_est_std', 'i_bms_std', 'samples', 'window_s', 'stable', 'calibration_version'];
+
 function metadataLines(session, cfg) {
   const m = session.metadata;
   const b = cfg.battery;
@@ -40,7 +49,8 @@ function metadataLines(session, cfg) {
     thresholds:cfg.thresholds, expected_firmware:cfg.meta.expectedFirmware,
     firmware:'Lihat firmware_version pada setiap baris jika dikirim perangkat.',
     processing_version:cfg.meta.processingVersion, server:cfg.meta.serverVersion,
-    simulated:session.simulated ? 'YES — BUKAN DATA PENGUJIAN' : 'no'
+    simulated:session.simulated ? 'YES — BUKAN DATA PENGUJIAN' : 'no',
+    ...session.headerExtra
   };
   return Object.entries(attrs).map(([key, value]) => {
     const str = typeof value === 'object' && value !== null ? JSON.stringify(value) : String(value ?? '');
@@ -115,7 +125,11 @@ class CsvWriter {
     return this.filePath;
   }
 
-  write(d, status, elapsedSec) {
+  /**
+   * @param {string|null} [raw]  payload asli; null bila sumbernya tidak menyimpannya
+   * @returns {Array} nilai satu baris menurut urutan kolom
+   */
+  write(d, status, elapsedSec, raw = d.rawPayload) {
     if (this.fd === null) throw new Error('CSV sesi belum dibuka');
 
     const { cells, pack:p, temp:t, bms, validMask:mask } = d;
@@ -131,10 +145,11 @@ class CsvWriter {
       bit(bms.online), bms.soc, bms.current, bms.maxDeviationV,
       ...['ov','uv','oc','ot'].map(alarm), bit(status.bmsTripped), status.overall,
       mask.node, mask.temp, mask.current,
-      ...Object.values(measurements(d, status, this.n)), d.alarmBits, d.rawPayload
+      ...Object.values(measurements(d, status, this.n)), d.alarmBits, raw
     ];
     fs.writeFileSync(this.fd, canonicalRow(row) + '\n');
     this.rows++;
+    return row;
   }
 
   writeEvents(session, events) {
@@ -142,10 +157,7 @@ class CsvWriter {
     fs.mkdirSync(dir, { recursive: true });
     const file = path.join(dir, path.basename(session.fileName, '.csv') + '_events.csv');
 
-    const lines = [
-      'id,t_start,t_end,type,source,parameter,target,actual,unit,threshold,' +
-      'current_flowing,acknowledged,note,category,severity,uncertain,end_note'
-    ];
+    const lines = [EVENT_COLUMNS.join(',')];
     for (const e of events) {
       lines.push(canonicalRow([
         e.id, e.tStart, e.tEnd || '', e.type, e.source, e.parameter,
@@ -164,11 +176,7 @@ class CsvWriter {
     fs.mkdirSync(dir, { recursive: true });
     const file = path.join(dir, path.basename(session.fileName, '.csv') + '_validation.csv');
 
-    // Tujuh kolom awal sama dengan versi lama. i_ina226 = arus mentah,
-    // discharge positif, rata-rata pada window_s terakhir.
-    const lines = ['timestamp,v_ina226,v_reference,v_error_pct,i_ina226,i_reference,i_error_pct,note,' +
-      'i_ina226_est,i_est_error_pct,i_bms,i_bms_error_pct,v_bms,v_bms_error_pct,' +
-      'i_ina226_std,i_est_std,i_bms_std,samples,window_s,stable,calibration_version'];
+    const lines = [VALIDATION_COLUMNS.join(',')];
     for (const r of records) {
       lines.push(canonicalRow([
         r.timestamp, r.vIna, r.vRef, r.vErrorPct, r.iIna, r.iRef, r.iErrorPct, r.note,
@@ -203,4 +211,4 @@ class CsvWriter {
   }
 }
 
-module.exports = { CsvWriter };
+module.exports = { CsvWriter, EVENT_COLUMNS, VALIDATION_COLUMNS };

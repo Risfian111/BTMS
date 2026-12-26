@@ -14,7 +14,9 @@ const { formatRow, encodeExcelCsv } = require('./csv-format');
 
 const { measurements } = require('./measurements');
 
-const BATCH = 1000;
+// Satu batch menahan event loop sekitar 0,1 s. Nilai lebih besar menunda
+// penerimaan data dan penilaian alarm selama ekspor.
+const BATCH = 250;
 
 function headers(cellCount) {
   const perCell = [];
@@ -97,6 +99,8 @@ async function writeDatabaseXlsx(stream, { database, filter, info, cellCount, is
       { heading: 'Keterangan ekspor', rows: [
         ['Waktu', `waktu_lokal dalam ${tzLabel()} (Asia/Jakarta); timestamp_utc = nilai asli UTC.`],
         ['Kolom *_valid', '1 = valid, 0 = tidak valid, kosong = tidak tercatat'],
+        ['current_method kosong', 'Sampel dari versi 1.x, disalin apa adanya. current_A adalah arus INA226 mentah dengan tanda asli dan ' +
+          'tidak dapat digabung langsung dengan sampel baru. Gunakan pengolahan ulang per sesi.'],
         ['soc_estimasi_pct', 'Estimasi dari muatan sesi, bukan SoC BMS.'],
         ['alarm_bits', 'Nilai mentah; arti tiap bit belum dipetakan.'],
         ['Warna header', 'Biru = nilai numerik · Hijau = waktu · Abu-abu = teks/status']

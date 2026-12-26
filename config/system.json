@@ -399,6 +399,7 @@
     "validationDir": "data/validation",
     "exportDir": "data/exports",
     "importDir": "data/imports",
+    "reprocessedDir": "data/research/reprocessed",
     "serverLogDir": "data/server-logs",
     "serverLogMaxBytes": 5242880,
     "serverLogMaxFiles": 5,
@@ -419,6 +420,11 @@
   },
   "analysis": {
     "mapeMinReferenceA": 0.5,
+    "regressionMinSpan": {
+      "currentA": 1,
+      "voltageV": 0.5,
+      "note": "Regresi dan R² hanya dihitung bila nilai pembanding bervariasi minimal sebesar ini."
+    },
     "restCurrentA": 0.3,
     "recoveryWindowS": 600,
     "compareGridPoints": 600,
@@ -432,6 +438,12 @@
       "minSamples": 5,
       "maxStepA": 0.2,
       "excludeAroundStepSamples": 3
+    },
+    "dcResistance": {
+      "windowSamples": 5,
+      "minDeltaA": 2,
+      "maxTransitionS": 15,
+      "note": "ESTIMATED DC RESISTANCE = −ΔV/ΔI dari rata-rata windowSamples sampel sebelum dan sesudah langkah beban. Bukan resistansi internal elektrokimia."
     }
   },
   "ingest": {

@@ -3,6 +3,7 @@
 const stats = require('../domain/statistics');
 const { classifyFromCurrent, phaseParams } = require('./phases');
 const { computeSteady } = require('./steady');
+const { stepResistance } = require('./resistance');
 
 const PHASES = ['ALL', 'REST_BEFORE', 'LOAD_CONNECTED', 'STABLE_DISCHARGE',
   'LOAD_DISCONNECTED', 'RECOVERY', 'UNSTABLE_DISCHARGE', 'INVALID'];
@@ -15,22 +16,28 @@ const metrics = ['current_A', 'ina_raw_normalized_a', 'ina_est_normalized_a',
 function descriptive(values, independentNormal = false) {
   const valid = values.filter(Number.isFinite);
   const n = valid.length;
-  const min = stats.min(valid);
-  const max = stats.max(valid);
+  const sorted = Float64Array.from(valid).sort();
+  const min = n ? sorted[0] : null;
+  const max = n ? sorted[n-1] : null;
   // Independensi dan normalitas deret waktu tidak diasumsikan otomatis.
   const ci = independentNormal === true ? stats.confidenceInterval95(valid) : null;
   return { count:values.length, valid:n, invalid:values.length-n,
     missing_pct:values.length ? 100*(values.length-n)/values.length : null,
-    mean:stats.mean(valid), median:stats.median(valid), min, max,
+    mean:stats.mean(valid), median:n ? (sorted[(n-1) >> 1] + sorted[n >> 1]) / 2 : null, min, max,
     stdev:stats.stdev(valid), range:n ? max-min : null, ci95_low:ci?.lower ?? null, ci95_high:ci?.upper ?? null };
 }
 
-// Pasangkan dua nilai pada satu baris dengan timestamp yang sama.
-function paired(rows, x, y, minRefForPct) {
+/**
+ * Pasangkan dua nilai pada satu baris dengan timestamp yang sama. Regresi
+ * hanya dihitung bila pembandingnya bervariasi minimal minSpan: pada arus
+ * tetap, kemiringan dan R² hanya menggambarkan derau dan kuantisasi.
+ */
+function paired(rows, x, y, minRefForPct, minSpan = 0) {
   const refs = rows.map(r => r[x]);
   const measurements = rows.map(r => r[y]);
   const { n, mae, rmse, bias, mape, mapeN } = stats.errorMetrics(refs, measurements, { minRefForPct });
-  const fit = n >= 3 ? stats.linearRegression(refs, measurements) : null;
+  const used = refs.filter((v,k) => Number.isFinite(v) && Number.isFinite(measurements[k]));
+  const fit = n >= 3 && stats.max(used)-stats.min(used) >= minSpan ? stats.linearRegression(refs, measurements) : null;
   return { pairs:n, mae, rmse, bias, mape_pct:mape, mape_count:mapeN, slope:fit?.slope ?? null,
     intercept:fit?.intercept ?? null, r2:fit?.r2 ?? null };
 }
@@ -40,11 +47,10 @@ function classify(rows, config) {
   const p = phaseParams(config);
   const phase = [];
   let start = 0;
-  // Modul fase V2 memakai tanda terbalik. Celah data memutus segmen.
+  // Modul fase V2 memakai tanda terbalik. Celah waktu memutus segmen dengan
+  // batas yang sama seperti integrator; satu paket hilang tidak mengubah fase.
   for (let k = 1; k <= rows.length; k++) {
-    if (k < rows.length && times[k] > times[k-1] && times[k]-times[k-1] <= p.maxGapMs &&
-        !(rows[k].seq_gap > 0) && Number.isFinite(rows[k-1].current_A) &&
-        Number.isFinite(rows[k].current_A)) continue;
+    if (k < rows.length && times[k] > times[k-1] && times[k]-times[k-1] <= p.maxGapMs) continue;
     const values = rows.slice(start, k).map((r,j) =>
       Number.isFinite(times[start+j]) && Number.isFinite(r.current_A) ? -r.current_A : null);
     for (const name of classifyFromCurrent(values,p).phase) phase.push(name);
@@ -82,24 +88,32 @@ function research(rows, config, validation = [], options = {}) {
   samples.forEach((r,k) => { r.phase = phases[k]; });
   const results = [];
   const minI = config.analysis.mapeMinReferenceA;
+  const span = config.analysis.regressionMinSpan;
   for (const phase of PHASES) {
     const group = phase === 'ALL' ? samples : samples.filter(r => r.phase === phase);
     for (const metric of metrics) {
       const result = { phase, metric, ...descriptive(group.map(r => r[metric]), options.independentNormal) };
       if (['ina_raw_normalized_a','ina_est_normalized_a'].includes(metric)) {
         result.comparator = 'JK_BMS';
-        Object.assign(result, paired(group, 'bms_current_normalized_a', metric, minI));
+        Object.assign(result, paired(group, 'bms_current_normalized_a', metric, minI, span.currentA));
       }
       results.push(result);
     }
   }
-  for (const [x,y,minimum] of [['i_reference','i_ina226',minI],
-      ['v_reference','v_ina226',config.validation.packVoltage.min]]) {
-    const records = validation.filter(r => Number.isFinite(Date.parse(r.timestamp)));
-    if (records.length) results.push({ phase:'MANUAL', metric:y, comparator:x,
-      ...descriptive(records.map(r => r[y])), ...paired(records, x, y, minimum) });
+  // Acuan yang dicatat operator. Berkas versi lama tidak memiliki kolom
+  // calibration_version; tanda arus dan sumbernya tidak diketahui, sehingga
+  // hanya ditampilkan di lembar validasi dan tidak dihitung.
+  const minV = config.validation.packVoltage.min;
+  const manual = validation.filter(r => Number.isFinite(Date.parse(r.timestamp)) && Object.hasOwn(r, 'calibration_version'));
+  if (manual.length) for (const [x,y,minimum] of [['i_reference','i_ina226',minI], ['i_reference','i_ina226_est',minI],
+      ['i_reference','i_bms',minI], ['v_reference','v_ina226',minV], ['v_reference','v_bms',minV]]) {
+    // Seluruh nilai statistik berasal dari pasangan yang sama dengan acuannya.
+    const pairs = manual.filter(r => Number.isFinite(r[x]));
+    if (pairs.length) results.push({ phase:'MANUAL', metric:y, comparator:x,
+      ...descriptive(pairs.map(r => r[y])), ...paired(pairs, x, y, minimum, x === 'i_reference' ? span.currentA : span.voltageV) });
   }
-  return { samples, results, legacy };
+  return { samples, results, legacy, resistance:legacy ? [] : stepResistance(samples, config),
+    ignoredValidation:validation.length - manual.length };
 }
 
 module.exports = { research, descriptive, paired, channels, PHASES };

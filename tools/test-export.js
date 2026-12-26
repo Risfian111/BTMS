@@ -16,7 +16,7 @@ const JSZip = require('jszip');
 const { SHEETS } = require('../server/export/session-export');
 
 const config = require('../config').get();
-const { CsvWriter } = require('../server/session/csv');
+const { CsvWriter, VALIDATION_COLUMNS } = require('../server/session/csv');
 const { TelemetryDatabase } = require('../server/storage/database');
 const { MqttTelemetryAdapter } = require('../server/mqtt/telemetry');
 const { createApiRouter } = require('../server/routes/api');
@@ -93,6 +93,11 @@ async function finishSessions() {
     sessionList.push({ id: s.session.id, startedAt: s.session.startedAt, stoppedAt: '2026-12-19T05:02:30.000Z',
       durationSec: 150, simulated: false, metadata: s.session.metadata, files, ah: 0.3667, eventCount: 1 });
   }
+  // CSV versi lama: tanpa kolom current_method dan tanda validitas.
+  const old = 'S93_0.4C_16mm_ASE_R1_20261219_1300.csv';
+  fs.writeFileSync(path.join(tmp, config.logging.logDir, old), '# versi lama\ntimestamp,elapsed_s,seq,cell_V1,pack_V,current_A,status\n' +
+    '2026-12-19T06:00:00.000Z,0,1,3.31,19.8,-6.36,NORMAL\n2026-12-19T06:00:01.000Z,1,2,3.31,19.8,-6.35,NORMAL\n');
+  sessionList.push({ id: 'S93', startedAt: '2026-12-19T06:00:00.000Z', metadata: { cRate: '0.4C' }, files: { data: old }, ah: 0, eventCount: 0 });
   // Sesi tercatat tetapi berkas datanya hilang.
   sessionList.push({ id: 'S92', startedAt: '2026-12-19T06:00:00.000Z', metadata: {}, files: { data: 'S92_hilang.csv' } });
 }
@@ -139,6 +144,7 @@ async function workbook(buf) {
   await wb.xlsx.load(buf);
   return wb;
 }
+const columnIndex = (ws, header) => ws.getRow(1).values.indexOf(header);
 function columnValues(ws, header) {
   const col = ws.getRow(1).values.indexOf(header);
   assert.ok(col > 0, `kolom ${header} ada`);
@@ -189,7 +195,7 @@ function columnValues(ws, header) {
       assert.ok(raw.buf.equals(before), 'unduhan tanpa ?excel=1 tetap berkas asli');
     });
 
-    await test('workbook sesi: 14 sheet, data lengkap, formula terkontrol, 13 grafik XY', async () => {
+    await test('workbook sesi: 15 lembar, data lengkap, formula terkontrol, 13 grafik XY', async () => {
       const { res, buf } = await get(server, '/api/sessions/S90/export.xlsx');
       assert.equal(res.status, 200);
       assert.equal(res.headers.get('content-type'), XLSX_MIME);
@@ -224,16 +230,32 @@ function columnValues(ws, header) {
       assert.equal(op.type, ExcelJS.ValueType.String, 'teks berawalan = bukan formula');
       assert.equal(pairs.get('Catatan').value, 'uji, "kutip" — Σ°');
       assert.match(String(pairs.get('Validasi').value), /Tidak ada berkas validasi/);
-      assert.ok(pairs.has('c_rate'), 'metadata CSV ikut');
+      // Angka utama memakai kanal yang tertulis di labelnya.
+      assert.equal(pairs.get('Muatan discharge JK BMS (Ah)').value, 3.3);
+      assert.equal(pairs.get('Alarm batas operasi (kejadian)').value, 1);
+      assert.equal(pairs.get('Trip BMS (kejadian)').value, 0);
+      const metadata = columnValues(wb.getWorksheet('02_Metadata'), 'Parameter');
+      assert.ok(metadata.includes('csv_asli.c_rate'), 'metadata CSV ikut');
+      assert.ok(metadata.includes('csv_asli.compensation') && metadata.includes('csv_asli.firmware'), 'identitas kalibrasi dan firmware ikut');
 
       const ev = wb.getWorksheet('11_Alarm_Proteksi');
       assert.equal(ev.rowCount, 2);
       const note = columnValues(ev, 'note')[0];
       assert.equal(note, "=HYPERLINK(\"x\"), dengan koma\nbaris kedua");
-      let formulas = 0;
-      wb.eachSheet((ws) => ws.eachRow((r) => r.eachCell((c) => { if (c.type === ExcelJS.ValueType.Formula) formulas++; })));
-      assert.equal(formulas, 90);
+      const formulas = {};
+      wb.eachSheet((ws) => ws.eachRow((r) => r.eachCell((c) => {
+        if (c.type === ExcelJS.ValueType.Formula) formulas[ws.name] = (formulas[ws.name] || 0) + 1;
+      })));
+      // Formula hanya pada lembar olahan. Teks operator dan data mentah tidak pernah menjadi formula.
+      assert.deepEqual(Object.keys(formulas), ['07_Arus_INA226_BMS', '08_Daya_Energi', '09_Analisis_Discharge']);
+      assert.equal(formulas['07_Arus_INA226_BMS'] + formulas['08_Daya_Energi'], 90);
+      const statistics = wb.getWorksheet('09_Analisis_Discharge');
+      const mean = statistics.getRow(2).getCell(columnIndex(statistics, 'mean'));
+      assert.equal(mean.formula, "AVERAGE('04_Processed_Data'!$P$2:$P$31)");
+      assert.ok(Math.abs(mean.result + 8.8) < 1e-12);
+      assert.deepEqual(wb.getWorksheet('10_Validasi_Sensor').getRow(1).values.slice(1), VALIDATION_COLUMNS, 'header sama dengan CSV validasi');
       assert.equal(wb.getWorksheet('10_Validasi_Sensor').rowCount, 1);
+      assert.equal(wb.getWorksheet('15_Resistansi_DC').rowCount, 1, 'arus tetap: tidak ada langkah beban');
       assert.match(wb.getWorksheet('07_Arus_INA226_BMS').getCell('E2').formula, /ABS/);
       assert.ok(wb.getWorksheet('12_Kualitas_Data').conditionalFormattings.length);
       const zip = await JSZip.loadAsync(buf);
@@ -246,6 +268,43 @@ function columnValues(ws, header) {
         assert.match(xml, /<c:dispBlanksAs val="gap"/);
       }
       assert.match(await zip.file('xl/worksheets/sheet13.xml').async('string'),/<drawing /);
+      // Tipe konten yang keliru membuat Excel menolak seluruh workbook,
+      // sedangkan pembaca lain (ExcelJS) tetap membukanya.
+      const types = await zip.file('[Content_Types].xml').async('string');
+      for (const file of charts) {
+        assert.ok(types.includes(`<Override PartName="/${file.name}" ContentType="application/vnd.openxmlformats-officedocument.drawingml.chart+xml"/>`), file.name);
+      }
+      assert.ok(types.includes('<Override PartName="/xl/drawings/drawing1.xml" ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/>'));
+    });
+
+    await test('server tetap menjawab selama workbook dan deret waktu dibuat', async () => {
+      let done = false;
+      let answered = 0;
+      let slowest = 0;
+      const jobs = Promise.all(['/api/sessions/S90/export.xlsx', '/api/sessions/S91/export.xlsx', '/api/sessions/S90/series']
+        .map((url) => get(server, url))).then((all) => { done = true; return all; });
+      while (!done) {
+        const started = performance.now();
+        await get(server, '/api/sessions/current');
+        slowest = Math.max(slowest, performance.now() - started);
+        if (!done) answered++;
+      }
+      assert.ok((await jobs).every((r) => r.res.status === 200));
+      // Di thread utama tidak satu pun permintaan terjawab sebelum ekspor selesai.
+      assert.ok(answered >= 5, `hanya ${answered} permintaan terjawab selama ekspor, terlama ${Math.round(slowest)} ms`);
+    });
+
+    await test('CSV versi lama: data asli disalin, hasil tidak dihitung, alasannya dijelaskan', async () => {
+      const { res, buf } = await get(server, '/api/sessions/S93/export.xlsx');
+      assert.equal(res.status, 200);
+      const wb = await workbook(buf);
+      assert.equal(columnValues(wb.getWorksheet('03_Raw_Data'), 'current_A')[0], -6.36);
+      const text = [];
+      for (const name of ['01_Ringkasan', '14_Keterangan']) wb.getWorksheet(name).eachRow((r) => text.push(String(r.getCell(2).value)));
+      assert.ok(text.some((v) => /hasil tidak dihitung/.test(v)));
+      assert.ok(text.some((v) => /^LEGACY_UNVERIFIED\. /.test(v)));
+      const zip = await JSZip.loadAsync(buf);
+      assert.equal(zip.file(/^xl\/charts\//).length, 0, 'tidak ada grafik dari data yang tidak terverifikasi');
     });
 
     await test('workbook sesi dengan berkas validasi -> sheet Validasi', async () => {
@@ -255,6 +314,11 @@ function columnValues(ws, header) {
       assert.deepEqual(wb.worksheets.map((w) => w.name), SHEETS);
       assert.equal(wb.getWorksheet('03_Raw_Data').rowCount, 6);
       assert.equal(columnValues(wb.getWorksheet('10_Validasi_Sensor'), 'note')[0], '@ref, multimeter');
+      const statistics = wb.getWorksheet('09_Analisis_Discharge');
+      const manual = [];
+      statistics.eachRow((r) => { if (r.getCell(1).value === 'MANUAL') manual.push([r.getCell(2).value, r.getCell(3).value]); });
+      assert.deepEqual(manual, [['i_ina226', 'i_reference'], ['i_ina226_est', 'i_reference'], ['i_bms', 'i_reference'],
+        ['v_ina226', 'v_reference'], ['v_bms', 'v_reference']]);
     });
 
     await test('ekspor sesi gagal: sesi tidak ada / berkas data hilang -> JSON error', async () => {

@@ -15,9 +15,8 @@ const configLoader = require('../../config');
 const path = require('path');
 const fs = require('fs');
 const log = require('../util/logger');
-const { readSessionSeries } = require('../session/series');
 const { XLSX_MIME, setDownloadHeaders } = require('../export/xlsx');
-const { ExportError, prepareSessionExport, writeSessionWorkbook } = require('../export/session-export');
+const { runInWorker } = require('../processing/worker');
 const { exportFileName, writeDatabaseXlsx, writeDatabaseCsv } = require('../export/database-export');
 
 /** Respons streaming: tandai bila klien menutup koneksi sebelum selesai. */
@@ -106,33 +105,35 @@ function createApiRouter(ctx) {
   });
 
   // Deret waktu satu sesi (dari CSV log) untuk halaman Analisis.
-  router.get('/sessions/:id/series', (req, res) => {
+  router.get('/sessions/:id/series', async (req, res) => {
     const session = ctx.sessions.listSessions().find((s) => s.id === req.params.id);
     if (!session?.files?.data) return res.status(404).json({ error: 'sesi tidak ditemukan' });
     const file = path.resolve(process.cwd(), ctx.config.logging.logDir, path.basename(session.files.data));
     if (!fs.existsSync(file)) return res.status(404).json({ error: 'berkas log tidak ada' });
     try {
-      const series = readSessionSeries(file, { cellCount: ctx.config.derived.cellCount });
-      res.json({ id: session.id, metadata: session.metadata, simulated: session.simulated, startedAt: session.startedAt, ...series });
+      const series = await runInWorker('session-series', { file, config: ctx.config }, () => !res.destroyed);
+      if (series) res.json({ id: session.id, metadata: session.metadata, simulated: session.simulated, startedAt: session.startedAt, ...series });
     } catch (err) {
       res.status(500).json({ error: err.message });
     }
   });
 
-  // Workbook Excel satu sesi: Ringkasan, Data (semua baris), Event, Validasi.
+  // Workbook Excel satu sesi. Dibuat di worker thread agar penerimaan data
+  // dan alarm tidak tertunda selama ekspor.
   router.get('/sessions/:id/export.xlsx', async (req, res) => {
-    let prepared;
+    const { id } = req.params;
+    const session = ctx.sessions.listSessions().find((s) => s.id === id);
+    if (!session) return res.status(404).json({ ok: false, error: `Sesi ${id} tidak ditemukan` });
+    let summary = null;
+    try { summary = ctx.database?.getSession(id)?.summary ?? null; } catch { summary = null; }
     try {
-      prepared = prepareSessionExport(ctx, req.params.id);
+      const result = await runInWorker('session-export', { config: ctx.config, session, summary }, () => !res.destroyed);
+      if (!result) return;
+      setDownloadHeaders(res, result.fileName, XLSX_MIME, result.rows);
+      res.end(Buffer.from(result.content.buffer));
     } catch (err) {
-      if (err instanceof ExportError) return res.status(err.status).json({ ok: false, error: err.message });
-      return failStream(res, `sesi ${req.params.id}`, err);
-    }
-    setDownloadHeaders(res, prepared.fileName, XLSX_MIME, prepared.data.values.length);
-    try {
-      await writeSessionWorkbook(res, prepared);
-    } catch (err) {
-      failStream(res, `sesi ${req.params.id}`, err);
+      if (err.status) return res.status(err.status).json({ ok: false, error: err.message });
+      failStream(res, `sesi ${id}`, err);
     }
   });
 
