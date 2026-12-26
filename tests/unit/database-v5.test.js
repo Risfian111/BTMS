@@ -117,6 +117,37 @@ test('migrasi v2: baris lama identik, cadangan utuh, pembukaan kedua tidak mengu
   assert.equal(fs.readdirSync(path.dirname(file)).filter((name) => name.includes('backup')).length, count);
 });
 
+test('database v5 yang sempat dibuka program lama dimigrasikan lagi tanpa mengubah baris', (t) => {
+  const file = path.join(tempDir(t), 'btms.sqlite');
+  const first = new TelemetryDatabase(file);
+  const bench = new Bench();
+  for (let k = 0; k < 5; k++) {
+    const payload = frame(k, { amps: 10 });
+    const sample = bench.send(payload);
+    first.recordTelemetry(payload, sample, null, sample.status);
+  }
+  first.close();
+  // Program lama tidak menolak skema 5. Nomor versi ditulis ulang menjadi 2, lalu arus mentah direkam tanpa metode.
+  const tables = ['telemetry_samples', 'measurement_samples', 'cell_readings', 'raw_frames', 'calibration_profiles'];
+  const dump = (db) => tables.map((name) => db.prepare(`SELECT * FROM ${name}`).all());
+  const old = new Database(file);
+  old.pragma('user_version = 2');
+  old.prepare("INSERT INTO telemetry_samples (ts_ms, device_id, seq, uptime_ms, pack_current, valid) VALUES (?, 'BTMS_ESP32S3', 9, 69000, 6.33, 1)")
+    .run(T0 + 69000);
+  const before = dump(old);
+  old.close();
+
+  const db = new TelemetryDatabase(file);
+  const after = dump(db.db);
+  const version = db.db.pragma('user_version', { simple: true });
+  const methods = db.db.prepare('SELECT current_method FROM telemetry_samples ORDER BY sample_id').pluck().all();
+  db.close();
+  assert.deepEqual(after, before);
+  assert.equal(version, 5);
+  assert.ok(fs.existsSync(db.backupPath));
+  assert.deepEqual(methods, [...Array(5).fill('INA_EST'), null]);
+});
+
 test('skema yang lebih baru ditolak tanpa mengubah berkas', (t) => {
   const file = path.join(tempDir(t), 'baru.sqlite');
   const db = new Database(file);

@@ -67,18 +67,20 @@ Migrasi diuji pada salinan database penelitian tanggal 26 Desember 2026, bukan p
 | Ukuran cadangan dan database baru | 179 MB dan 195 MB |
 | Dibuka kembali | 10–14 ms, tanpa cadangan kedua |
 
-Pengujian otomatis mencakup migrasi dari versi 1 dan 2, pembukaan ulang tanpa migrasi kedua, serta penolakan skema yang lebih baru.
+Pengujian otomatis mencakup migrasi dari versi 1 dan 2, pembukaan ulang tanpa migrasi kedua, migrasi ulang setelah database dibuka program lama, serta penolakan skema yang lebih baru.
 
 ## 5. Kembali ke versi sebelumnya
 
-Versi lama tidak mengenal skema 5, sehingga database harus dikembalikan bersama programnya.
+Database harus dikembalikan bersama programnya.
 
 1. Hentikan server.
 2. Pindahkan `btms.sqlite`, `btms.sqlite-wal`, dan `btms.sqlite-shm` ke folder arsip. Jangan menghapusnya, karena berisi data sesudah migrasi.
 3. Ganti nama cadangan `btms.v2-backup-….sqlite` menjadi `btms.sqlite`.
 4. Jalankan versi program yang lama.
 
-Data yang direkam sesudah migrasi hanya ada di database baru dan CSV sesi. Database lama tidak memuatnya.
+Data yang direkam sesudah migrasi hanya ada di database baru dan CSV sesi. Database lama tidak memuatnya. Langkah ini sudah dicoba pada salinan database. Program lama menyala kembali dan jumlah sampelnya utuh.
+
+> **Jangan membuka database skema 5 dengan program lama.** Program lama tidak menolaknya. Nomor versi ditulis ulang menjadi 2, lalu sampel berikutnya direkam sebagai arus mentah tanpa keterangan metode. Bila hal ini telanjur terjadi, data yang sudah ada tidak berubah. Program baru membuat cadangan lagi dan memigrasikannya ulang, sedangkan sampel dari program lama dikenali dari `current_method` yang kosong.
 
 ## 6. Memakai data dari versi lama
 
