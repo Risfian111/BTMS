@@ -42,6 +42,7 @@ const { SessionManager } = require('./session/session');
 const { TelemetryDatabase } = require('./storage/database');
 const { createApiRouter } = require('./routes/api');
 const { createFilesRouter } = require('./routes/files');
+const { createReprocessRouter } = require('./routes/reprocess');
 const { runtime } = require('./runtime');
 
 let { config, source, dbPath, mqtt } = runtime(configLoader.get());
@@ -129,6 +130,7 @@ app.get('/vendor/chart.umd.js', (req, res) => res.sendFile(path.join(__dirname, 
 app.use(express.static(path.join(__dirname, '..', 'public')));
 app.use('/api', createApiRouter(ctx));
 app.use('/api/files', createFilesRouter(config));
+app.use('/api/reprocess', createReprocessRouter(ctx));
 
 app.use((err, req, res, next) => {
   if (err.type === 'entity.parse.failed' || err.type === 'entity.too.large') {

@@ -591,7 +591,16 @@ body.stale .prot-card .badge { opacity: .45; }
 .summary-grid.compact b { margin-top: 2px; font-size: 15.5px; overflow-wrap: anywhere; }
 .summary-grid.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .summary-grid.two { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-bottom: 16px; }
-#sessionDetail { scroll-margin-top: 80px; }
+#sessionDetail, #reprocessPanel { scroll-margin-top: 80px; }
+
+/* Pengolahan ulang data lama */
+.notice.inline { margin: 14px 0 0; }
+#reprocessPanel .form.three { margin-bottom: 0; }
+#reprocessPanel .row { display: flex; align-items: center; gap: 12px; margin: 14px 0 16px; }
+.table td small { display: block; margin-top: 2px; font-size: 12px; }
+.notes { margin-top: 12px; color: var(--text-2); font-size: 13px; }
+.notes summary { cursor: pointer; font-weight: 600; }
+.notes ul { margin: 8px 0 0; padding-left: 18px; line-height: 1.5; }
 .stat-strip small { color: var(--text-3); font-weight: 500; }
 
 /* AC01 dan AC02 */
@@ -624,4 +633,7 @@ body.stale .prot-card .badge { opacity: .45; }
 .legend.static i { width: 14px; height: 3px; border-radius: 2px; }
 
 @media (max-width: 1080px) { .summary-grid.three, .form.three { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-@media (max-width: 680px) { .form.three { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 680px) {
+  .form.three { grid-template-columns: minmax(0, 1fr); }
+  #sessionDetail, #reprocessPanel { scroll-margin-top: 112px; }
+}

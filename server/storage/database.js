@@ -18,6 +18,7 @@ const path = require('path');
 const Database = require('better-sqlite3');
 const { needsMigration, migrateV1 } = require('./migrate-v1');
 const log = require('../util/logger');
+const { freeBytes } = require('../util/disk');
 
 const { FIELDS, CELL_FIELDS, read, write } = require('./measurement-columns');
 const { WARNING_CODES, REJECT_DESCRIPTIONS } = require('../ingest/errors');
@@ -98,14 +99,6 @@ function backupName(file, version) {
   }
 }
 
-/** Ruang kosong pada disk yang memuat berkas, atau null bila tidak dapat dibaca. */
-function freeBytes(file) {
-  try {
-    const { bavail, bsize } = fs.statfsSync(path.dirname(file));
-    return bavail * bsize;
-  } catch { return null; }
-}
-
 /** Teks frame mentah. Buffer MQTT -> utf8; frame serial -> apa adanya. */
 function rawText(raw) {
   if (raw == null) return null;
@@ -163,7 +156,7 @@ class TelemetryDatabase {
     const count = (d) => d.prepare('SELECT COUNT(*) FROM telemetry_samples').pluck().get();
     const dest = backupName(this.filePath, version);
     const size = db.pragma('page_count', { simple: true }) * db.pragma('page_size', { simple: true });
-    const free = freeBytes(this.filePath);
+    const free = freeBytes(path.dirname(this.filePath));
     const mb = (bytes) => Math.ceil(bytes / 1048576) + ' MB';
     if (free !== null && free < size + MIGRATION_RESERVE_BYTES) {
       throw new Error(`Ruang disk tidak cukup untuk cadangan database (perlu ${mb(size + MIGRATION_RESERVE_BYTES)}, tersedia ${mb(free)}). Migrasi dibatalkan, database tidak berubah.`);
@@ -566,7 +559,7 @@ class TelemetryDatabase {
   getStats() {
     return {
       file: this.filePath,
-      freeBytes: freeBytes(this.filePath),
+      freeBytes: freeBytes(path.dirname(this.filePath)),
       telemetrySamples: this.db.prepare('SELECT COUNT(*) FROM telemetry_samples').pluck().get(),
       sessions: this.db.prepare('SELECT COUNT(*) FROM test_sessions').pluck().get()
     };
@@ -689,7 +682,7 @@ class TelemetryDatabase {
       telemetrySessions,
       events: this.db.prepare('SELECT COUNT(*) FROM protection_events').pluck().get(),
       sizeBytes,
-      freeBytes: freeBytes(this.filePath),
+      freeBytes: freeBytes(path.dirname(this.filePath)),
       schemaVersion: SCHEMA_VERSION
     };
   }

@@ -380,10 +380,17 @@
         <article class="card" id="sessionDetail" hidden>
           <div class="card-head"><h3 id="detailHeading"></h3><button id="closeDetail" class="btn sm">Tutup</button></div>
           <div id="detailMeta" class="summary-grid compact"></div>
+          <p class="notice inline" id="legacyNotice" hidden><span>Sesi ini direkam versi lama. Ah, Wh, dan jumlah trip di atas bukan hasil hitungan versi ini.</span><button type="button" id="legacyJump" class="btn sm">Olah ulang</button></p>
           <h4>Arus per kanal</h4>
           <div id="detailCurrent" class="table-scroll"></div>
           <h4>Sensor sel</h4>
           <div id="detailSensors" class="table-scroll"></div>
+          <h4>INA226 terhadap pembanding</h4>
+          <div id="detailCompare" class="table-scroll"></div>
+          <p class="hint" id="compareNote" hidden>Pasangan diambil dari sampel yang sama. JK BMS adalah pembanding antarsensor, bukan alat ukur acuan. Transisi beban tersedia pada Excel.</p>
+          <h4>Estimasi resistansi DC</h4>
+          <div id="detailResistance" class="table-scroll"></div>
+          <p class="hint" id="resistanceNote" hidden>ESTIMATED DC RESISTANCE = −ΔV/ΔI pada langkah beban, termasuk polarisasi beberapa detik pertama. Bukan resistansi internal elektrokimia. Jalur daya = kabel, konektor, dan MOSFET BMS di antara titik ukur sel dan titik ukur INA226.</p>
           <h4>Riwayat kejadian</h4>
           <div id="detailEvents" class="table-scroll"></div>
           <h4>Payload yang ditolak</h4>
@@ -391,6 +398,23 @@
           <h4>Kualitas sampel</h4>
           <div id="detailQuality" class="table-scroll"></div>
           <div class="pager"><span class="muted" id="qualityRange"></span><div><button id="qualityPrev" class="btn sm">Sebelumnya</button><button id="qualityNext" class="btn sm">Berikutnya</button></div></div>
+          <section id="reprocessPanel">
+            <h4>Pengolahan ulang</h4>
+            <p class="hint">Menghitung ulang sesi ini dengan aturan versi sekarang dan menyimpannya sebagai paket terpisah berstatus REPROCESSED. Data asli hanya dibaca.</p>
+            <form id="reprocessForm" class="form three" onsubmit="return false">
+              <label>Tanda INA226 saat discharge pada sesi ini<select name="inaPolarity"><option value="">Pilih…</option><option value="discharge_positive">Positif</option><option value="discharge_negative">Negatif</option></select></label>
+              <label>Kompensasi R100<select name="compensation"><option value="none">Tidak diterapkan (INA226 mentah)</option><option value="r100">Model pada konfigurasi saat ini</option><option value="custom">Koefisien lain</option></select></label>
+              <label>Jumlah wirewound<input name="wirewoundCount" type="number" min="1" step="1" placeholder="Kosongkan bila tidak dicatat"></label>
+              <label data-for="custom" hidden>Gain<input name="gain" type="number" step="any"></label>
+              <label data-for="custom" hidden>Offset (A)<input name="offsetA" type="number" step="any"></label>
+              <label data-for="custom" hidden>Versi kalibrasi<input name="calibrationVersion" type="text" maxlength="80"></label>
+              <label class="wide" data-for="r100 custom" hidden>Alasan kompensasi ini berlaku untuk sesi ini<input name="reason" type="text" maxlength="1000" placeholder="mis. kabel sense, modul, dan beban sama dengan saat koefisien ditentukan"></label>
+            </form>
+            <p class="hint">Tandanya terlihat pada kolom current_A di CSV asli ketika beban terpasang. Pilihan yang salah akan dilaporkan sebagai arah berlawanan dengan JK BMS.</p>
+            <p id="reprocessError" class="form-error" role="alert"></p>
+            <p class="row"><button id="reprocessBtn" type="button" class="btn"><span class="icon sm">refresh</span>Olah ulang sesi ini</button><span class="muted" id="reprocessState" role="status"></span></p>
+            <div id="reprocessResults"></div>
+          </section>
         </article>
       </section>
 

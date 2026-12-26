@@ -3,6 +3,7 @@ import { $, setText, toast, escapeHtml, configText, renderMetrics } from "../ui.
 import { num, duration, fullDateTime } from "../format.js";
 import { downloadExport } from "../download.js";
 import { eventName, eventTarget, eventType, eventNote } from "../events.js";
+import { initReprocess, isLegacy, showReprocess } from "./reprocess.js";
 
 let rendered = null;
 let detailId = null;
@@ -37,6 +38,7 @@ export function initHistory() {
   $("closeDetail").addEventListener("click", () => { detailId = null; $("sessionDetail").hidden = true; });
   $("qualityPrev").addEventListener("click", () => showQuality(Math.max(0, offset-limit)));
   $("qualityNext").addEventListener("click", () => showQuality(offset+limit));
+  initReprocess();
 }
 
 export function renderHistory() {
@@ -68,13 +70,16 @@ function showRows() {
     const day = Number.isFinite(ms) ? new Date(ms + 7 * 3600000).toISOString().slice(0, 10) : null;
     return (!date || day === date) && Object.entries(filters).every(([key, v]) => !v || v === String(s.metadata?.[key]));
   });
+  // Versi lama menyimpan 0 Ah ketika arusnya tidak sah dan menghitung trip per
+  // sampel, sehingga angkanya tidak setara dengan sesi baru.
+  const old = (s) => (isLegacy(s) ? "<small>versi lama</small>" : "");
   $("sessionTable").innerHTML = shows.reverse().map(s => `<tr>
     <td><button type="button" class="btn sm" data-detail="${escapeHtml(s.id)}">Detail ${escapeHtml(s.id)}</button>
       ${s.simulated ? '<span class="badge neutral">Sim</span>' : ""}
       ${s.stopReason === "ABORTED" || s.storageErrors?.length ? '<span class="badge warn">Periksa</span>' : ""}</td>
     <td>${escapeHtml(configText(s.metadata))}</td><td>${fullDateTime(s.startedAt)}</td>
-    <td class="num">${duration(s.durationSec)}</td><td class="num">${num(s.ah, 4)}</td>
-    <td class="num">${s.tripCount ?? "--"}</td><td>${downloads(s)}</td>
+    <td class="num">${duration(s.durationSec)}</td><td class="num${isLegacy(s) ? " muted" : ""}">${num(s.ah, 4)}${old(s)}</td>
+    <td class="num${isLegacy(s) ? " muted" : ""}">${s.tripCount ?? "--"}${s.tripCount == null ? "" : old(s)}</td><td>${downloads(s)}</td>
     </tr>`).join("") || '<tr><td class="empty" colspan="7">Tidak ada sesi yang cocok</td></tr>';
 }
 
@@ -109,6 +114,44 @@ function showSummary(sum) {
       t.valid, t.invalid, t.spikes, num(v.min, 3), num(v.max, 3)]), LEGACY);
 }
 
+const PHASES = { ALL: "Seluruh sesi", REST_BEFORE: "Tanpa beban", STABLE_DISCHARGE: "Discharge stabil", RECOVERY: "Pemulihan", MANUAL: "Rekaman validasi" };
+const CHANNELS = { ina_est_normalized_a: "INA226 EST", ina_raw_normalized_a: "INA226 mentah", i_ina226: "INA226 mentah", i_ina226_est: "INA226 EST", i_bms: "JK BMS" };
+const CHANGES = { BEBAN_DIPASANG: "Beban dipasang", BEBAN_BERUBAH: "Beban berubah", BEBAN_DILEPAS: "Beban dilepas" };
+
+/** Statistik per fase dan resistansi dari CSV sesi. Rincian lengkapnya ada pada Excel. */
+function showResearch({ status, results, resistance }) {
+  const legacy = status === "LEGACY_UNVERIFIED";
+  const compared = legacy ? [] : results.filter(r => r.pairs > 0 && PHASES[r.phase] && CHANNELS[r.metric]);
+  $("detailCompare").innerHTML = table(
+    ["Kanal", "Pembanding", "Fase", "#Pasangan", "#Bias (A)", "#MAE (A)", "#RMSE (A)", "#MAPE (%)", "#Kemiringan", "#R²"],
+    compared.map(r => [CHANNELS[r.metric], r.phase === "MANUAL" ? "Alat ukur operator" : "JK BMS", PHASES[r.phase], r.pairs,
+      num(r.bias, 4), num(r.mae, 4), num(r.rmse, 4), num(r.mape_pct, 3), num(r.slope, 4), num(r.r2, 4)]),
+    legacy ? "Sesi versi lama tidak mencatat arah arus. Gunakan pengolahan ulang." : "Tidak ada pasangan sampel yang sah");
+  const steps = new Map();
+  for (const r of resistance) steps.set(r.step, [...(steps.get(r.step) ?? []), r]);
+  const value = (rows, target) => rows.find(r => r.target === target)?.resistance_est_mohm;
+  $("detailResistance").innerHTML = table(
+    ["Langkah", "#ΔI (A)", "#Jarak waktu (s)", "#Total sel (mΩ)", "#Pack INA226 (mΩ)", "#Jalur daya (mΩ)", "Sel terendah", "Sel tertinggi"],
+    [...steps.values()].map(rows => {
+      const cells = rows.filter(r => r.target.startsWith("VT") && Number.isFinite(r.resistance_est_mohm)).sort((a, b) => a.resistance_est_mohm - b.resistance_est_mohm);
+      const cell = (r) => (r ? r.target + " " + num(r.resistance_est_mohm, 1, " mΩ") : "--");
+      return [CHANGES[rows[0].change], num(rows[0].delta_current_a, 2), num(rows[0].window_interval_s, 1), num(value(rows, "SEL_TOTAL"), 1),
+        num(value(rows, "PACK_INA226"), 1), num(value(rows, "JALUR_DAYA"), 1), cell(cells[0]), cell(cells.at(-1))];
+    }), legacy ? "Sesi versi lama tidak mencatat arah arus. Gunakan pengolahan ulang." : "Tidak ada langkah beban dengan kondisi stabil di kedua sisinya");
+  $("compareNote").hidden = !compared.length;
+  $("resistanceNote").hidden = !steps.size;
+}
+
+async function loadResearch(id) {
+  $("compareNote").hidden = $("resistanceNote").hidden = true;
+  try {
+    const { research } = await read("/api/sessions/" + encodeURIComponent(id) + "/series");
+    if (detailId === id) showResearch(research);
+  } catch {
+    if (detailId === id) for (const part of ["detailCompare", "detailResistance"]) $(part).innerHTML = '<p class="inset muted">CSV sesi tidak dapat dibaca.</p>';
+  }
+}
+
 async function openDetail(id) {
   detailId = id;
   const s = state.sessions.find(item => item.id === id);
@@ -127,8 +170,10 @@ async function openDetail(id) {
     ["Muatan", num(s.ah, 4, " Ah")], ["Energi", num(s.wh, 3, " Wh")], ["Catatan", filled(m.notes)]
   ]);
   const parts = ["detailCurrent", "detailSensors", "detailEvents", "detailRejects"];
-  for (const part of parts) $(part).innerHTML = '<p class="inset muted">Memuat…</p>';
+  for (const part of [...parts, "detailCompare", "detailResistance"]) $(part).innerHTML = '<p class="inset muted">Memuat…</p>';
   showQuality(0);
+  loadResearch(id);
+  showReprocess(s);
   card.scrollIntoView({ block: "start" });
   try {
     const [data, rejects] = await Promise.all([read("/api/database/sessions/" + encodeURIComponent(id)),

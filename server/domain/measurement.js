@@ -105,8 +105,10 @@ function measurement(sample, payload, config) {
   }
 
   // -- Kompensasi R100 ---------------------------------------------------------
+  // recompute hanya dipakai pengolahan ulang: estimasi selalu dari nilai mentah,
+  // bukan dari nilai yang pernah dihitung perangkat.
   const supplied = payload.ina_current_compensated_a;
-  const provided = can && valid(supplied) && typeof payload.calibration_version === 'string' &&
+  const provided = !model.recompute && can && valid(supplied) && typeof payload.calibration_version === 'string' &&
     payload.calibration_version.trim().length > 0 &&
     (payload.ina_compensated_valid ?? sample.flags.inaShuntValid ?? sample.flags.inaPackValid) === true;
   const calibration = {
