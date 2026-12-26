@@ -2,7 +2,6 @@
 
 /**
  * Titik masuk modul simulator BTMS V2 (mode BTMS_MODE=simulator / SIM=1).
- * Lihat docs/simulator.md.
  */
 
 const { SimulatorRunner } = require('./runner');

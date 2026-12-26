@@ -15,7 +15,7 @@ const { CELL_COUNT } = require('./formats');
 const { TARGETS, MEASUREMENT_TARGETS } = require('./mapping');
 const { parseNumber, fmtNum } = require('./values');
 
-/** Heuristik sensor macet (bukan bagian config; lihat docs/import.md). */
+/** Heuristik sensor macet (bukan bagian config). */
 const STUCK_DEFAULTS = Object.freeze({ maxRangeC: 3, minOthersRangeC: 5, minSamples: 10 });
 
 const isNum = (x) => typeof x === 'number' && Number.isFinite(x);

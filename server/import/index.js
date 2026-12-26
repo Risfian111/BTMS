@@ -7,8 +7,6 @@
  *   const imp = require('./server/import');
  *   const pv = imp.preview({ fileName, content, mapping, signCorrection, options });
  *   const { samples, report } = imp.parseAll({ fileName, content, mapping, signCorrection, options });
- *
- * Lihat docs/import.md untuk bentuk data, aturan, dan batasan.
  */
 
 const { preview, parseAll, analyze, canonicalJson, findSessionEntry, PREVIEW_VERSION, SAMPLE_ROWS } = require('./preview');

@@ -5,9 +5,8 @@
  *
  * Prinsip: seluruh angka ambang, batas validasi, parameter baterai, model
  * beban wirewound, dan parameter integrasi berasal dari SATU tempat
- * (config/system.json + config/calibration.json), ditambah override
- * runtime yang disetujui pengguna melalui halaman Pengaturan (disimpan di
- * database beserta riwayat perubahannya, lihat server/settings/).
+ * (config/system.json + config/calibration.json). Tidak ada nilai yang
+ * diubah lewat dashboard.
  *
  * Konfigurasi divalidasi saat boot. Lebih baik server menolak start
  * daripada mencatat pengujian berjam-jam dengan ambang yang salah ketik.
@@ -37,7 +36,7 @@ function isPlainObject(x) {
   return x !== null && typeof x === 'object' && !Array.isArray(x);
 }
 
-/** Gabung dalam (deep merge) untuk override runtime; array diganti utuh. */
+/** Gabung dalam (deep merge); array diganti utuh. */
 function deepMerge(base, override) {
   if (!isPlainObject(override)) return base;
   const out = { ...base };
@@ -240,7 +239,6 @@ function deepFreeze(obj) {
 
 let baseSystem = null;
 let baseCalibration = null;
-let runtimeOverrides = {};
 let cached = null;
 
 function loadBase() {
@@ -250,7 +248,7 @@ function loadBase() {
 
 function load() {
   if (!baseSystem) loadBase();
-  return deepFreeze(build(deepMerge(baseSystem, runtimeOverrides), baseCalibration));
+  return deepFreeze(build(baseSystem, baseCalibration));
 }
 
 module.exports = {
@@ -258,34 +256,15 @@ module.exports = {
     if (!cached) cached = load();
     return cached;
   },
-  /** Baca ulang file konfigurasi dari disk (override runtime dipertahankan). */
+  /** Baca ulang file konfigurasi dari disk. */
   reload() {
     loadBase();
     cached = load();
     return cached;
   },
-  /**
-   * Terapkan override runtime (dari halaman Pengaturan). Divalidasi dulu;
-   * bila tidak valid, exception dilempar dan konfigurasi lama tetap aktif.
-   */
-  applyOverrides(overrides) {
-    if (!baseSystem) loadBase();
-    const candidate = deepFreeze(build(deepMerge(baseSystem, overrides || {}), baseCalibration));
-    runtimeOverrides = overrides || {};
-    cached = candidate;
-    return cached;
-  },
-  /** Validasi kandidat override tanpa menerapkan. */
+  /** Konfigurasi dengan nilai lain untuk pengujian. Konfigurasi aktif tidak berubah. */
   validateOverrides(overrides) {
     if (!baseSystem) loadBase();
     return build(deepMerge(baseSystem, overrides || {}), baseCalibration);
-  },
-  getOverrides() {
-    return runtimeOverrides;
-  },
-  getBase() {
-    if (!baseSystem) loadBase();
-    return baseSystem;
-  },
-  deepMerge
+  }
 };

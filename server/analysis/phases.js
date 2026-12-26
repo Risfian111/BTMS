@@ -5,7 +5,7 @@
  *
  * 1. Bila kolom `phase` tersimpan (baris V2 dari processor), nilai itu dipakai.
  * 2. Untuk baris lama (phase NULL) fase dihitung ulang dari arus terukur
- *    dengan aturan yang didokumentasikan (docs/analysis.md):
+ *    dengan aturan berikut (lihat docs/DATA_PROCESSING_METHOD.md):
  *      - arus deteksi = current_selected ?? INA cal ?? INA raw ?? BMS cal ?? BMS raw
  *        (hanya untuk mendeteksi beban, bukan untuk pengukuran);
  *      - beban TERSAMBUNG bila I <= -load.activeCurrentThresholdA selama

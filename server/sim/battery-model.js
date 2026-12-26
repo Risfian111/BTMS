@@ -61,7 +61,7 @@ const OCV_TABLE_ILLUSTRATIVE = Object.freeze([
 
 /**
  * Parameter ILUSTRATIF (bukan terukur). Dipakai bila skenario tidak
- * menimpanya. Lihat docs/simulator.md untuk alasan pemilihan nilai.
+ * menimpanya.
  */
 const ILLUSTRATIVE_DEFAULTS = Object.freeze({
   r1Mohm: 1.0,             // RC tunggal untuk relaksasi tegangan setelah beban dilepas

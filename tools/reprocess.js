@@ -56,7 +56,9 @@ async function main(argv) {
   const { config, dbPath } = runtime(require('../config').get());
   const outputDir = path.resolve(a.out || config.logging.reprocessedDir);
   if (a.list) {
-    for (const m of listResults(outputDir)) console.log(`${m.id}  ${m.parameters.compensation}  ${m.source.kind}  ${m.createdAt}`);
+    const results = listResults(outputDir);
+    for (const m of results) console.log(`${m.id}  ${m.parameters.compensation}  ${m.source.kind}  ${m.createdAt}`);
+    if (!results.length) console.log(`Belum ada hasil pengolahan ulang di ${outputDir}`);
     return;
   }
 

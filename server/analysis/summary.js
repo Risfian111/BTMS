@@ -80,7 +80,7 @@ function summarizeDurations(ds) {
   return {
     phaseSource: ds.phases.source,
     phaseSourceNote: ds.phases.source === 'recomputed'
-      ? 'Fase dihitung ulang dari arus (baris tanpa kolom phase); aturan di docs/analysis.md.'
+      ? 'Fase dihitung ulang dari arus (baris tanpa kolom phase); aturan di server/analysis/phases.js.'
       : (ds.phases.source === 'mixed' ? 'Sebagian fase tersimpan, sisanya dihitung ulang dari arus.' : 'Fase dari kolom phase tersimpan (processor).'),
     dataSpan: Q(spanS, 's', 'selisih waktu sampel terakhir dan pertama', ds.n),
     sessionWallClock: wall !== null
@@ -694,7 +694,7 @@ function summarizeThermal(ds) {
   };
 
   return {
-    rules: 'Kanal valid & tidak suspect/dikecualikan saja (lihat docs/analysis.md: rest_outlier, initial_outlier, stuck_offset, erratic, loncatan per sampel).',
+    rules: 'Kanal valid & tidak suspect/dikecualikan saja (rest_outlier, initial_outlier, stuck_offset, erratic, loncatan per sampel).',
     channels: perChannel,
     suspectChannels: th.suspectChannels,
     excludedChannels: th.excludedChannels,

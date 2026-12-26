@@ -12,6 +12,7 @@ function importHistory(source, config) {
   const old = path.resolve(source);
   const out = config.logging;
   if (!out.archiveIndex) throw Error('Gunakan direktori data penelitian, bukan simulasi');
+  if (!fs.existsSync(path.join(old,'sessions.json'))) throw Error('Folder '+old+' tidak berisi sessions.json');
   const sessions = JSON.parse(fs.readFileSync(path.join(old,'sessions.json'),'utf8').replace(/^\uFEFF/,''));
   const local = new SessionManager(config).listSessions();
   const known = new Map(local.map(s=>[s.id,s]));
@@ -52,7 +53,13 @@ function importHistory(source, config) {
 }
 
 if (require.main === module) {
-  if (!process.argv[2]) throw Error('Gunakan node tools/import-history.js <direktori data lama>');
-  console.log(importHistory(process.argv[2],runtime(require('../config').get()).config));
+  try {
+    if (!process.argv[2]) throw Error('Sebutkan folder data lama: npm run history:copy -- "..\\btms-dashboard\\data"');
+    const r = importHistory(process.argv[2],runtime(require('../config').get()).config);
+    console.log(`${r.sessions} sesi pada indeks, ${r.filesCopied} berkas disalin.`);
+  } catch (err) {
+    console.error(err.message);
+    process.exitCode = 1;
+  }
 }
 module.exports = { importHistory };

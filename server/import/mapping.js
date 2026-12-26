@@ -381,7 +381,7 @@ function resolveEntry(name, entry, targets, issues, assumptions, options) {
  * @param {object} p.csv       hasil readCsv
  * @param {object} p.format    hasil detectFormat
  * @param {object|null} p.userMapping
- * @returns {object} pemetaan terselesaikan (lihat dokumentasi docs/import.md)
+ * @returns {object} pemetaan terselesaikan
  */
 function resolveMapping({ csv, format, userMapping = null }) {
   const issues = [];

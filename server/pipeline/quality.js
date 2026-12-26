@@ -9,8 +9,8 @@
  *   GOOD      selain itu (flag 'info' tidak menurunkan kualitas)
  *
  * Katalog flag = peringatan adapter (server/ingest/errors.js WARNING_CODES)
- * + flag processor (PROCESSOR_FLAGS di bawah). Seluruh kode didokumentasikan
- * di docs/pipeline.md dan dapat dibaca program lewat FLAG_CATALOG.
+ * + flag processor (PROCESSOR_FLAGS di bawah). Seluruh kode dapat
+ * dibaca program lewat FLAG_CATALOG.
  */
 
 const { WARNING_CODES } = require('../ingest/errors');
