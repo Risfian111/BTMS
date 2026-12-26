@@ -29,7 +29,7 @@ class SessionSummary {
                    deltaMax: null };
     this.packV = { start: null, end: null };
     this.temp = { max: null, maxSensor: null, sum: 0, n: 0, start: null, end: null };
-    this.bms = { onlineCount: 0, maxDeviation: null, tripCount: 0 };
+    this.bms = { onlineCount: 0, maxDeviation: null, tripCount: 0, tripSamples: 0, tripDurationS: 0, lastTripMs: null };
     this.energy = { ah: null, wh: null, ahArduino: null };
     this.validations = [];
   }
@@ -87,7 +87,14 @@ class SessionSummary {
 
     if (d.bms.online) this.bms.onlineCount++;
     this._trackMax(this.bms, 'maxDeviation', d.bms.maxDeviationV);
-    if (status.bmsTripped) this.bms.tripCount++;
+    const b = this.bms;
+    if (status.bmsTripped) {
+      if (b.lastTripMs === null) b.tripCount++;
+      b.tripSamples++;
+    }
+    if (b.lastTripMs != null && d.tServerMs-b.lastTripMs <= this.cfg.integration.maxGapMs)
+      b.tripDurationS += Math.max(0,d.tServerMs-b.lastTripMs)/1000;
+    b.lastTripMs = status.bmsTripped ? d.tServerMs : null;
 
     this.energy.ah = d.pack.ahSession;
     this.energy.wh = d.pack.whSession;
@@ -180,9 +187,14 @@ class SessionSummary {
       bms: {
         onlinePct: round((this.bms.onlineCount / Math.max(1, this.count)) * 100, 1),
         maxAbsDeviationV: round(this.bms.maxDeviation, 4),
-        tripCount: this.bms.tripCount
+        tripCount: this.bms.tripCount, tripSamples:this.bms.tripSamples, tripDurationS:this.bms.tripDurationS
       },
 
+      alarms: {
+        total:events.filter(e=>e.type === 'ALARM').length,
+        active:events.filter(e=>e.type === 'ALARM' && !e.tEnd).length,
+        acknowledged:events.filter(e=>e.type === 'ALARM' && e.acknowledged).length
+      },
       events: events.map((e) => ({ ...e })),
       eventCount: events.length,
       validations: this.validations

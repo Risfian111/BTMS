@@ -55,7 +55,21 @@ class ProtectionEngine {
     this.events = [];
     this.activeEvents = {};
     this.eventCounter = 0;
+    this.setLoadRequested(false);
     this.expectedCurrent = null;   // arus setpoint sesi, untuk inferensi trip
+  }
+
+  interrupt() {
+    this.runStart = null;
+    this.armed = false;
+    this.tripCounter = 0;
+    this.previousTime = null;
+    for (const p of PARAMETERS) this.counters[p] = this.clearCounters[p] = 0;
+  }
+
+  setLoadRequested(value) {
+    this.loadRequested = value === true;
+    this.interrupt();
   }
 
   setExpectedCurrent(amps) {
@@ -66,7 +80,7 @@ class ProtectionEngine {
     this.eventCounter++;
     const ev = {
       id: `EV_${String(this.eventCounter).padStart(4, '0')}`,
-      tStart: new Date().toISOString(),
+      tStart: new Date(this.now).toISOString(),
       tEnd: null,
       type,
       source,
@@ -86,14 +100,16 @@ class ProtectionEngine {
 
   /** Mengembalikan nilai terburuk beserta selnya untuk tiap parameter. */
   _measure(d) {
+    const currents = [d.pack.current,d.bms.current,d.current?.compensated].filter(Number.isFinite);
+    const sensor = d.temp.alarmSensor ?? d.temp.maxSensor;
     return {
       ov: { actual: d.voltage.max, target: d.voltage.maxCell ? `sel${d.voltage.maxCell}` : null,
             limit: this.th.cellOverVoltage, exceeded: (v) => v >= this.th.cellOverVoltage },
       uv: { actual: d.voltage.min, target: d.voltage.minCell ? `sel${d.voltage.minCell}` : null,
             limit: this.th.cellUnderVoltage, exceeded: (v) => v <= this.th.cellUnderVoltage },
-      oc: { actual: d.pack.current === null ? null : Math.abs(d.pack.current), target: 'pack',
+      oc: { actual: currents.length ? Math.max(...currents.map(Math.abs)) : null, target: 'pack',
             limit: this.th.overCurrent, exceeded: (v) => v >= this.th.overCurrent },
-      ot: { actual: d.temp.max, target: d.temp.maxSensor ? `sensor${d.temp.maxSensor}` : null,
+      ot: { actual: d.temp.alarmMax ?? d.temp.max, target: sensor ? `sensor${sensor}` : null,
             limit: this.th.overTemperature, exceeded: (v) => v >= this.th.overTemperature }
     };
   }
@@ -131,6 +147,10 @@ class ProtectionEngine {
   }
 
   evaluate(d) {
+    this.now = d.tServerMs ?? Date.now();
+    if (this.previousTime !== null && (this.now - this.previousTime > this.cfg.integration.maxGapMs ||
+        this.now <= this.previousTime || d.flags?.seqGap > 0)) this.interrupt();
+    this.previousTime = this.now;
     const measures = this._measure(d);
     const currentFlowing =
       d.pack.current !== null &&
@@ -158,11 +178,11 @@ class ProtectionEngine {
       } else if (exceeded) {
         this.clearCounters[p] = 0;
         this.counters[p]++;
-        if (this.counters[p] >= this.debounce && this.state[p] !== 'ALARM') {
+        if (this.counters[p] >= (p === 'ot' ? 1 : this.debounce) && this.state[p] !== 'ALARM') {
           this.state[p] = 'ALARM';
           const ev = this._newEvent(
-            'ALARM', 'arduino', p, m.target, actual, m.limit, currentFlowing,
-            `terdeteksi ${this.debounce} sampel berturut-turut`
+            'ALARM', 'server', p, m.target, actual, m.limit, currentFlowing,
+            `terdeteksi ${this.counters[p]} sampel berturut-turut`
           );
           this.activeEvents[p] = ev;
           newEvents.push(ev);
@@ -170,12 +190,14 @@ class ProtectionEngine {
       } else {
         this.counters[p] = 0;
         if (this.state[p] === 'ALARM') {
-          this.clearCounters[p]++;
+          const complete = p === 'ot' ? d.validMask?.temp === 63 :
+            (p === 'ov' || p === 'uv') ? d.cells.every(c=>c.voltageValid) : d.pack.current != null;
+          this.clearCounters[p] = complete ? this.clearCounters[p]+1 : 0;
           if (this.clearCounters[p] >= this.clearDebounce) {
             this.state[p] = 'NORMAL';
             const ev = this.activeEvents[p];
             if (ev) {
-              ev.tEnd = new Date().toISOString();
+              ev.tEnd = new Date(this.now).toISOString();
               closedEvents.push(ev);
               delete this.activeEvents[p];
             }
@@ -204,38 +226,38 @@ class ProtectionEngine {
     // -- Deteksi trip JK BMS --------------------------------------------------
     let tripSource = null;
     let bmsTripped = false;
-    const bmsStatusAvailable = Boolean(d.bms.online) && Number.isInteger(d.bms.statusBits);
-    const inferenceActive = Boolean(this.cfg.protection.tripInferenceEnabled) &&
-      this.expectedCurrent !== null && this.expectedCurrent > 0;
-    const currentKnown = d.pack.current !== null;
-
-    if (bmsStatusAvailable && d.bms.statusBits !== 0) {
+    const rule = this.cfg.alarms.tripInference;
+    const hasCurrent = Number.isFinite(d.pack.current) && d.canConnected !== false && d.bms.online &&
+      Number.isFinite(d.bms.current);
+    const inferenceActive = this.cfg.protection.tripInferenceEnabled && rule.enabled && this.loadRequested;
+    const confirmed = d.bms.tripConfirmed === true && d.bms.online && d.canConnected === true;
+    if (confirmed) {
       bmsTripped = true;
       tripSource = 'jkbms';
-    } else if (inferenceActive && !currentKnown) {
-      // Arus tidak terbaca (INA tidak valid / CAN terputus). Data hilang
-      // bukan bukti arus nol: status trip dibiarkan seperti sebelumnya.
-      bmsTripped = this.tripState === 'BMS_TRIP';
-      tripSource = bmsTripped ? this.tripSource : null;
-    } else if (inferenceActive && !currentFlowing) {
-      this.tripCounter++;
-      if (this.tripCounter >= this.debounce) { bmsTripped = true; tripSource = 'inferred'; }
-    } else {
+      this.interrupt();
+    } else if (!inferenceActive || !hasCurrent) {
+      this.interrupt();
+    } else if (d.pack.current >= rule.activeCurrentA && -d.bms.current >= rule.activeCurrentA) {
+      this.runStart ??= this.now;
+      this.armed = this.now-this.runStart >= rule.minActiveSeconds*1000;
       this.tripCounter = 0;
+    } else if (this.armed && Math.abs(d.pack.current) <= rule.dropCurrentA &&
+        Math.abs(d.bms.current) <= rule.dropCurrentA) {
+      if (++this.tripCounter >= this.debounce) {
+        bmsTripped = true;
+        tripSource = 'inferred';
+      }
+    } else {
+      this.interrupt();
     }
-    if (bmsTripped) this.tripSource = tripSource;
-
-    // Cara status trip diketahui pada sampel ini, untuk ditampilkan apa adanya.
-    const tripDetection = bmsStatusAvailable ? 'jkbms'
-      : inferenceActive ? 'inferred' : 'unavailable';
-
+    const tripDetection = confirmed ? 'jkbms' : inferenceActive ? 'inferred' : 'unavailable';
     if (bmsTripped && this.tripState !== 'BMS_TRIP') {
       this.tripState = 'BMS_TRIP';
       const ev = this._newEvent(
         'BMS_TRIP', tripSource, 'trip', 'pack',
         d.pack.current, this.cfg.protection.tripCurrentDeadband, false,
         tripSource === 'inferred'
-          ? 'disimpulkan dari arus jatuh ke nol saat beban diset, bukan dibaca dari BMS'
+          ? 'Dua arus turun setelah discharge stabil dan permintaan beban masih aktif. Belum dikonfirmasi JK.'
           : 'dibaca langsung dari JK BMS via RS-485'
       );
       this.activeEvents.trip = ev;
@@ -243,17 +265,42 @@ class ProtectionEngine {
     } else if (!bmsTripped && this.tripState === 'BMS_TRIP') {
       this.tripState = 'NORMAL';
       const ev = this.activeEvents.trip;
-      if (ev) { ev.tEnd = new Date().toISOString(); closedEvents.push(ev); delete this.activeEvents.trip; }
+      if (ev) { ev.tEnd = new Date(this.now).toISOString(); closedEvents.push(ev); delete this.activeEvents.trip; }
     }
+
+    const fault = d.canConnected === false || !d.pack.valid || d.validMask?.temp !== 63 ||
+      d.cells.some(c => !c.voltageValid);
+    const alarmBits = d.alarmValid && d.alarmBits !== 0;
+    const bmsOffline = !d.bms.online && d.flags?.bmsCurrentValid === false && d.flags?.alarmValid === false;
+    const track = (key, active, actual, note) => {
+      if (active && !this.activeEvents[key]) {
+        const ev = this._newEvent('ALARM', 'server', key, 'pack', actual, null, currentFlowing, note);
+        ev.unit = '';
+        this.activeEvents[key] = ev;
+        newEvents.push(ev);
+      } else if (active === false && this.activeEvents[key]) {
+        const ev = this.activeEvents[key];
+        ev.tEnd = new Date(this.now).toISOString();
+        closedEvents.push(ev);
+        delete this.activeEvents[key];
+      }
+    };
+    track('sensor_fault', fault, null, 'Periksa kualitas sensor dan komunikasi.');
+    track('bms_alarm', d.alarmValid ? alarmBits : null, d.alarmBits, 'Bit alarm JK aktif. Verifikasi penyebab pada BMS.');
+    track('bms_offline', bmsOffline, null, 'Data JK BMS tidak tersedia.');
 
     // -- Status keseluruhan ---------------------------------------------------
     let overall = 'NORMAL';
     if (this.tripState === 'BMS_TRIP') overall = 'BMS_TRIP';
-    else if (PARAMETERS.some((p) => this.state[p] === 'ALARM')) overall = 'ALARM';
-    else if (PARAMETERS.some((p) => this.state[p] === 'WARNING')) overall = 'WARNING';
+    else if (this.activeEvents.bms_alarm || PARAMETERS.some((p) => this.state[p] === 'ALARM')) overall = 'ALARM';
+    else if (fault || bmsOffline || PARAMETERS.some((p) => this.state[p] === 'WARNING')) overall = 'WARNING';
 
+    const state = bmsTripped ? (confirmed ? 'BMS_TRIP_CONFIRMED' : 'BMS_TRIP_INFERRED') :
+      d.canConnected === false ? 'CAN_OFFLINE' : bmsOffline ? 'BMS_OFFLINE' :
+      overall === 'ALARM' ? 'ALARM' : fault ? 'SENSOR_FAULT' :
+      overall === 'NORMAL' && (!d.bms.online || !d.alarmValid || d.canConnected == null) ? 'UNKNOWN' : overall;
     return {
-      overall,
+      state, overall,
       currentFlowing,
       parameters: perParam,
       margins,
@@ -277,6 +324,7 @@ class ProtectionEngine {
   }
 
   resetSession() {
+    this.setLoadRequested(false);
     this.events = [];
     this.activeEvents = {};
     this.eventCounter = 0;

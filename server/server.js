@@ -39,6 +39,7 @@ const { createApiRouter } = require('./routes/api');
 const { createFilesRouter } = require('./routes/files');
 
 const { runtime } = require('./runtime');
+const { SensorMonitor } = require('./pipeline/sensors');
 const { loadSnapshot } = require('./domain/discharge');
 const { SessionEnergy } = require('./domain/session-energy');
 let { config, source, dbPath, mqtt } = runtime(configLoader.get());
@@ -46,6 +47,7 @@ const useSimulator = source === 'sim';
 let storageError = null;
 
 // -- Pipeline -----------------------------------------------------------------
+let serialMonitor = new SensorMonitor(config);
 let validator = new Validator(config);
 let deriver = new Deriver(config);
 let protection = new ProtectionEngine(config);
@@ -85,6 +87,7 @@ const ctx = {
     sessions.cfg = sessions.csv.cfg = sessions.summary.cfg = config;
     mqttAdapter = source === 'mqtt' ? new MqttTelemetryAdapter(config) : null;
     energy = mqttAdapter || new SessionEnergy(config);
+    serialMonitor = new SensorMonitor(config);
     validator = new Validator(fresh);
     deriver = new Deriver(fresh);
     protection = new ProtectionEngine(fresh);
@@ -166,6 +169,7 @@ function onFrame(payload, receivedAt) {
   Object.assign(telemetry.pack, {current:selected, power:selected !== null && derived.pack.voltage !== null ? selected * derived.pack.voltage : null,
     ahSession:telemetry.energy?.ahDischarge ?? null, whSession:telemetry.energy?.whDischarge ?? null,
     socIndicative:derived.bms.soc ?? null});
+  serialMonitor.update(telemetry);
   accept(payload, telemetry);
 }
 

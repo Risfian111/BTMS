@@ -141,6 +141,10 @@ function validate(system, calibration) {
   if (!(system.alarms.debounceSamples >= 1)) fail('alarms.debounceSamples minimal 1');
   if (!(system.alarms.clearDebounceSamples >= 1)) fail('alarms.clearDebounceSamples minimal 1');
 
+  const f = system.temperature;
+  if (!Number.isInteger(f.medianWindow) || f.medianWindow < 1 || f.medianWindow > 101 ||
+      !(f.emaAlpha > 0 && f.emaAlpha <= 1) || !Number.isInteger(f.stuckSamples) || f.stuckSamples < 2)
+    fail('Parameter filter suhu tidak sah');
   const plan = system.testPlan;
   if (!plan.cellSpacingMm.includes(system.session.defaultCellSpacingMm))
     fail('session.defaultCellSpacingMm harus termasuk testPlan.cellSpacingMm');

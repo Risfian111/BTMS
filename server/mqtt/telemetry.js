@@ -1,6 +1,7 @@
 'use strict';
 
 const { MqttAdapter, MqttTelemetryError } = require('../ingest/mqtt-adapter');
+const { SensorMonitor } = require('../pipeline/sensors');
 const { SessionEnergy } = require('../domain/session-energy');
 const { measurement } = require('../domain/measurement');
 
@@ -21,11 +22,13 @@ class MqttTelemetryAdapter extends SessionEnergy {
     super(config);
     this.input = new MqttAdapter({ config });
     this.last = null;
+    this.monitor = new SensorMonitor(config);
     this.dropped = 0;
   }
 
   startSession(session) {
     super.startSession(session);
+    this.monitor.reset();
     this.device = undefined;
   }
 
@@ -63,11 +66,11 @@ class MqttTelemetryAdapter extends SessionEnergy {
     if (!prev || s.deviceRebooted || receivedAt - prev.receivedMs > cfg.integration.maxGapMs ||
         s.warnings.some(w => w.code === 'seq_discontinuity')) this.markBreak();
     this.last = { deviceId: s.deviceId, measured, receivedMs: receivedAt, uptimeMs: s.uptimeMs };
+    const current = measurement(s, p, cfg);
     const { voltageIna, cellSumBms } = s.pack;
     const voltage = voltageIna ?? cellSumBms;
     const voltageSource = voltageIna !== null ? 'ina_pack' : voltage !== null ? 'cell_sum' : null;
     if (voltageSource === 'cell_sum') s.warnings.push({ code:'pack_voltage_from_cell_sum', message:'Tegangan pack memakai jumlah sel JK.' });
-    const current = measurement(s, p, cfg);
     const cells = s.cells.map((c,i) => ({
       index:c.index, voltage:c.voltage, voltageValid:c.valid, nodeVoltage:null,
       temperature:s.temperatures[i].value, temperatureValid:s.temperatures[i].valid,
@@ -120,7 +123,8 @@ class MqttTelemetryAdapter extends SessionEnergy {
     };
     // Teks asli hanya untuk penulis CSV. Jangan sebarkan payload broker melalui Socket.IO.
     Object.defineProperty(data, 'rawPayload', {value:s.raw});
-    return data;
+    if (s.deviceRebooted || !prev) this.monitor.reset();
+    return this.monitor.update(data, p);
   }
 }
 module.exports = { MqttTelemetryAdapter, MqttTelemetryError, stats };

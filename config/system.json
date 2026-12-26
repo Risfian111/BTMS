@@ -167,7 +167,10 @@
       "restOutlierSamples": 5,
       "note": "Rentang valid memakai validation.temperature (di luar = null). Laju/outlier saat diam = suspect (nilai mentah tetap disimpan, tidak ikut statistik dan tidak memicu OT)."
     },
-    "excludedChannels": []
+    "excludedChannels": [],
+    "medianWindow": 3,
+    "emaAlpha": 0.35,
+    "stuckSamples": 120
   },
   "validation": {
     "nodeVoltage": {
