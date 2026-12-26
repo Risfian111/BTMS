@@ -126,7 +126,7 @@ const WARNING_CODES = Object.freeze({
   },
   seq_discontinuity: {
     severity: 'warning',
-    label: 'seq tidak konsisten dengan uptime (mis. Mega reset); celah dihitung dari uptime.'
+    label: 'seq tidak konsisten dengan waktu (mis. Mega reset atau paket terlambat); celah dihitung dari waktu.'
   },
   seq_repeated: {
     severity: 'warning',

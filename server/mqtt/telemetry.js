@@ -108,8 +108,10 @@ class MqttTelemetryAdapter extends SessionEnergy {
       s.warnings.push({ code: 'device_conflict', message: `Dua perangkat mengirim bersamaan (${this.last.deviceId} dan ${s.deviceId}).` });
     }
     if (this.channels) this.device = key;
-    if (!prev || s.deviceRebooted || (step ?? measured - prev.measured) > maxGapMs ||
-        s.warnings.some((w) => w.code === 'seq_discontinuity')) this.markBreak();
+    // Celah dinilai dari waktu. Nomor urut hanya memutus integrasi bila urutannya
+    // sendiri tidak dapat ditentukan (seq mundur tanpa uptime).
+    const ambiguous = s.flags.seqGap === null && s.warnings.some((w) => w.code === 'seq_discontinuity');
+    if (!prev || s.deviceRebooted || (step ?? measured - prev.measured) > maxGapMs || ambiguous) this.markBreak();
 
     const useUptime = stamp == null && s.uptimeMs !== null;
     const byUptime = step !== null && useUptime && prev.useUptime && cfg.integration.timeBase === 'device';
