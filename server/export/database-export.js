@@ -102,7 +102,7 @@ async function writeDatabaseXlsx(stream, { database, filter, info, cellCount, is
         ['current_method kosong', 'Sampel dari versi 1.x, disalin apa adanya. current_A adalah arus INA226 mentah dengan tanda asli dan ' +
           'tidak dapat digabung langsung dengan sampel baru. Gunakan pengolahan ulang per sesi.'],
         ['soc_estimasi_pct', 'Estimasi dari muatan sesi, bukan SoC BMS.'],
-        ['alarm_bits', 'Nilai mentah; arti tiap bit belum dipetakan.'],
+        ['alarm_bits', 'Register alarm JK BMS apa adanya. Arti bit mengikuti alarms.bmsAlarmBits pada config/system.json dan perlu dicocokkan dengan dokumen JK BMS.'],
         ['Warna header', 'Biru = nilai numerik · Hijau = waktu · Abu-abu = teks/status']
       ] }
     ]
