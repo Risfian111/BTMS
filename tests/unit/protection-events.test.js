@@ -46,7 +46,7 @@ test('arus putus saat beban masih diminta menjadi satu trip inferensi', () => {
   assert.equal(event.source, 'inferred');
   assert.equal(event.type, 'BMS_TRIP');
   assert.match(event.note, /Belum dikonfirmasi JK BMS/);
-  assert.match(event.note, /10,0 A selama \d+ s/);
+  assert.match(event.note, /10\.0 A selama \d+ s/);
   assert.equal(t.status.state, 'BMS_TRIP_INFERRED');
   // Arus kembali: kejadian ditutup. Putus lagi setelah stabil: kejadian kedua.
   bench.run(20, { amps: 10 });

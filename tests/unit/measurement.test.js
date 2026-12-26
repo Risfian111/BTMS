@@ -116,7 +116,7 @@ test('di luar int16 CAN 0x103: nilai shunt dipakai, tidak dipotong, tidak menjad
   near(t.current.raw, 33.5);
   assert.equal(t.current.rawSource, 'SHUNT_MV');
   assert.ok(t.current.raw > 32.767);
-  assert.match(t.warnings.find((w) => w.code === 'can_current_out_of_range').message, /33,50 A/);
+  assert.match(t.warnings.find((w) => w.code === 'can_current_out_of_range').message, /33\.50 A/);
   // 0x103 gagal tetapi arusnya di dalam rentang: penyebabnya disebut berbeda.
   const inside = one({ ina_pack_valid: false, pack_current_a: null, shunt_voltage_mv: 4.6 });
   assert.equal(inside.current.overflow, false);

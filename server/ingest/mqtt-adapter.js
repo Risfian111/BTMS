@@ -364,9 +364,9 @@ class MqttAdapter {
       let value = null;
       if (flag && canOk && x !== null) {
         if (inRange(x, this.tempRange)) value = x;
-        else outOfRangeTemps.push(`T${i + 1} = ${fmt(x, 2)} °C`);
+        else outOfRangeTemps.push(`TT0${i + 1} = ${fmt(x, 2)} °C`);
       } else if (canOk && tArr) {
-        invalidChannels.push(`T${i + 1}`);
+        invalidChannels.push(`TT0${i + 1}`);
       }
       temperatures.push({ index: i + 1, value, valid: value !== null });
     }

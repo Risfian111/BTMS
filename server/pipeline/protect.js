@@ -26,6 +26,8 @@
  * masih aktif menurut operator.
  */
 
+const { SENSOR_REASONS } = require('./sensors');
+
 const PARAMETERS = ['ov', 'uv', 'oc', 'ot'];
 
 const PARAM_LABEL = {
@@ -37,20 +39,6 @@ const PARAM_LABEL = {
 
 const UNITS = { ov: 'V', uv: 'V', oc: 'A', ot: 'degC' };
 const LEVEL_KEY = { ov: 'cellOverVoltage', uv: 'cellUnderVoltage', oc: 'overCurrent', ot: 'overTemperature' };
-
-const REASON_TEXT = {
-  NTC_MISSING_OR_DISCONNECTED: 'tidak ada pembacaan',
-  NTC_INVALID: 'di luar rentang sah',
-  NTC_SPIKE: 'lonjakan tidak wajar',
-  NTC_OUTLIER: 'jauh dari sensor lain',
-  NTC_FAULT_LATCHED: 'berulang kali tidak wajar',
-  ADC_LOW_CHECK_SHORT: 'ADC di batas bawah, periksa hubung singkat',
-  ADC_HIGH_CHECK_OPEN: 'ADC di batas atas, periksa kabel putus',
-  ADC_RANGE: 'ADC di luar rentang',
-  EXCLUDED_BY_CONFIG: 'dikecualikan operator'
-};
-
-const comma = (x, digits) => x.toFixed(digits).replace('.', ',');
 
 class ProtectionEngine {
   constructor(config) {
@@ -166,11 +154,17 @@ class ProtectionEngine {
   _measure(d) {
     const currents = [d.pack.current, d.bms.current, d.current?.compensated, d.current?.raw].filter(Number.isFinite).map(Math.abs);
     const sensor = d.temp.alarmSensor ?? d.temp.maxSensor ?? null;
+    // Status normal hanya berlaku untuk kanal yang terbaca, jadi jumlahnya ikut dilaporkan.
+    const coverage = (key) => ({ validCount: d.cells.filter((c) => c[key]).length, channelCount: d.cells.length });
+    const cells = coverage('voltageValid');
     return {
-      ov: { actual: d.voltage.max, target: d.voltage.maxCell ? `sel${d.voltage.maxCell}` : null },
-      uv: { actual: d.voltage.min, target: d.voltage.minCell ? `sel${d.voltage.minCell}` : null },
+      ov: { actual: d.voltage.max, target: d.voltage.maxCell ? `sel${d.voltage.maxCell}` : null, ...cells },
+      uv: { actual: d.voltage.min, target: d.voltage.minCell ? `sel${d.voltage.minCell}` : null, ...cells },
       oc: { actual: currents.length ? Math.max(...currents) : null, target: 'pack' },
-      ot: { actual: d.temp.alarmMax ?? d.temp.max ?? null, target: sensor ? `sensor${sensor}` : null, uncertain: d.temp.alarmUncertain === true }
+      ot: {
+        actual: d.temp.alarmMax ?? d.temp.max ?? null, target: sensor ? `sensor${sensor}` : null,
+        uncertain: d.temp.alarmUncertain === true, ...coverage('temperatureValid')
+      }
     };
   }
 
@@ -236,6 +230,7 @@ class ProtectionEngine {
       // false = kanal tidak valid atau tidak terkirim. UI tidak boleh menampilkannya sebagai NORMAL.
       hasData: actual !== null,
       actual, target: m.target, threshold: limit, warning: this.warning[p],
+      validCount: m.validCount ?? null, channelCount: m.channelCount ?? null,
       uncertain: m.uncertain === true,
       marginPct: this._margin(p, actual),
       // Status yang dilaporkan firmware serial lama, untuk pembanding silang.
@@ -260,7 +255,7 @@ class ProtectionEngine {
         type: 'FAULT', category: 'CELL', severity, actual: delta, unit: 'V',
         threshold: severity === 'ALARM' ? level.alarm : level.warning,
         target: `sel${d.voltage.minCell}`,
-        note: `Selisih ${comma(delta * 1000, 0)} mV saat istirahat. Sel ${d.voltage.minCell} terendah, sel ${d.voltage.maxCell} tertinggi.`
+        note: `Selisih ${(delta * 1000).toFixed(0)} mV saat istirahat. Sel ${d.voltage.minCell} terendah, sel ${d.voltage.maxCell} tertinggi.`
       });
     }
   }
@@ -282,7 +277,7 @@ class ProtectionEngine {
     sensor('cell_voltage', bmsOffline ? null : missing.length > 0, missing.join(' '), `Tegangan ${missing.join(', ')} tidak valid.`);
     for (const c of d.cells) {
       const fault = c.temperatureStatus === undefined ? c.temperatureValid === false : c.temperatureStatus === 'SENSOR_FAULT';
-      const reasons = (c.temperatureReasons || []).map((r) => REASON_TEXT[r]).filter(Boolean);
+      const reasons = (c.temperatureReasons || []).map((r) => SENSOR_REASONS[r]).filter(Boolean);
       sensor(`ntc${c.index}`, fault ? true : c.temperatureValid ? false : null, `TT0${c.index}`,
         `TT0${c.index}: ${reasons.join(', ') || 'tidak valid'}. Suhu sel ${c.index} tidak terpantau.`, c.faultLatched === true);
     }
@@ -318,8 +313,8 @@ class ProtectionEngine {
     const e = this.lastLoaded;
     if (!e) return '';
     const near = e.minCellV !== null && e.minCellV <= this.cfg.alarms.tripInference.nearCutoffCellV;
-    return ` Sebelumnya ${comma(e.currentA, 1)} A selama ${Math.round(e.seconds)} s` +
-      (e.minCellV === null ? '.' : `, sel terendah ${comma(e.minCellV, 3)} V${near ? ' (dekat batas bawah)' : ''}.`);
+    return ` Sebelumnya ${e.currentA.toFixed(1)} A selama ${Math.round(e.seconds)} s` +
+      (e.minCellV === null ? '.' : `, sel terendah ${e.minCellV.toFixed(3)} V${near ? ' (dekat batas bawah)' : ''}.`);
   }
 
   _evaluateTrip(d) {

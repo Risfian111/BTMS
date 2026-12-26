@@ -53,7 +53,7 @@ function measurement(sample, payload, config) {
   const limits = config.validation.current;
   const valid = (x) => Number.isFinite(x) && x >= limits.min && x <= limits.max;
   const warn = (code, message) => sample.warnings.push({ code, message });
-  const amp = (x) => x.toFixed(2).replace('.', ',') + ' A';
+  const amp = (x) => `${x.toFixed(2)} A`;
   const can = sample.canConnected !== false;
   const versioned = Number(payload.schema_version) >= 2;
 
@@ -81,7 +81,7 @@ function measurement(sample, payload, config) {
   const packMissing = can && !versioned && sample.flags.inaPackValid === false && shuntA !== null;
   const overflow = payload.can_current_out_of_range === true || beyond(legacy) || (packMissing && beyond(shuntA));
   if (overflow) {
-    warn('can_current_out_of_range', 'Arus mentah melampaui CAN 0x103 (int16, -32,768 sampai 32,767 A)' +
+    warn('can_current_out_of_range', 'Arus mentah melampaui CAN 0x103 (int16, −32.768 sampai +32.767 A)' +
       (shuntA === null ? '.' : `; menurut tegangan shunt ${amp(shuntA)}.`) + ' Gunakan kanal 0x108.');
   } else if (packMissing) {
     warn('ina_pack_frame_invalid', 'CAN 0x103 ditandai tidak valid, tetapi tegangan shunt 0x104 sah.');

@@ -1,6 +1,7 @@
 'use strict';
 
 const EventEmitter = require('events');
+const { randomUUID } = require('crypto');
 const mqtt = require('mqtt');
 const log = require('../util/logger');
 
@@ -54,7 +55,8 @@ class MqttLink extends EventEmitter {
     this.stopped = false;
     this._setState('CONNECTING');
     this.client = mqtt.connect(this.cfg.url, {
-      clientId: this.cfg.clientId || `btms-dashboard-${process.pid}`,
+      // Broker memutus klien lama bila ID yang sama tersambung lagi, jadi ID bawaan dibuat unik.
+      clientId: this.cfg.clientId || `${this.cfg.clientIdPrefix || 'btms-dashboard'}-${randomUUID().slice(0, 8)}`,
       clean: true,
       connectTimeout: 10000,
       reconnectPeriod: 3000,

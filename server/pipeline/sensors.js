@@ -27,6 +27,25 @@
 
 const { WARNING_CODES } = require('../ingest/errors');
 
+/** Arti kode alasan, dipakai event proteksi dan dashboard. */
+const SENSOR_REASONS = Object.freeze({
+  NTC_MISSING_OR_DISCONNECTED: 'tidak ada pembacaan',
+  NTC_INVALID: 'di luar rentang sah',
+  NTC_SPIKE: 'lonjakan tidak wajar',
+  NTC_OUTLIER: 'jauh dari sensor lain',
+  NTC_FAULT_LATCHED: 'berulang kali tidak wajar',
+  NTC_RECOVERING: 'baru pulih, menunggu pembacaan berikutnya',
+  NTC_STUCK_SUSPECT: 'nilai tidak berubah saat sensor lain berubah',
+  NTC_REST_OFFSET: 'berbeda dari sensor lain saat baterai istirahat, periksa kalibrasi',
+  ADC_LOW_CHECK_SHORT: 'ADC di batas bawah, periksa hubung singkat',
+  ADC_HIGH_CHECK_OPEN: 'ADC di batas atas, periksa kabel putus',
+  ADC_RANGE: 'ADC di luar rentang',
+  CAN_OFFLINE: 'CAN terputus',
+  EXCLUDED_BY_CONFIG: 'dikecualikan operator'
+});
+
+const explain = (codes) => codes.map((code) => SENSOR_REASONS[code] ?? code).join(', ');
+
 function median(values) {
   const a = [...values].sort((x, y) => x - y);
   return a.length ? (a[Math.floor((a.length - 1) / 2)] + a[Math.floor(a.length / 2)]) / 2 : null;
@@ -230,8 +249,8 @@ class SensorMonitor {
         validCount: s.valid, invalidCount: s.invalid, spikeCount: s.spikes
       });
       const label = `TT0${i + 1}`;
-      if (!usable && !canOffline) t.warnings.push({ code: 'sensor_fault', message: `${label} ${reasons.join(', ')}` });
-      for (const note of notes) t.warnings.push({ code: note.toLowerCase(), message: `${label} ${note}` });
+      if (!usable && !canOffline) t.warnings.push({ code: 'sensor_fault', message: `${label}: ${explain(reasons)}.` });
+      for (const note of notes) t.warnings.push({ code: note.toLowerCase(), message: `${label}: ${explain([note])}.` });
     }
     this.active = active;
 
@@ -260,4 +279,4 @@ class SensorMonitor {
   }
 }
 
-module.exports = { SensorMonitor, median };
+module.exports = { SensorMonitor, SENSOR_REASONS, median };

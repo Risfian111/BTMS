@@ -117,7 +117,7 @@ const LOAD_WARNINGS = Object.freeze({
   NO_LIVE_DATA: 'Tidak ada data langsung dari perangkat. Perhitungan memakai tegangan nominal.',
   RESISTOR_OVER_RATING: 'Daya teoritis tiap resistor melebihi rating. Heatsink dan kipas tidak menjamin keamanan.',
   OVER_SYSTEM_CURRENT: 'Arus teoritis melampaui batas arus sistem yang dikonfigurasi.',
-  CAN_103_RANGE: 'Arus di luar rentang CAN 0x103 (−32,768 sampai +32,767 A). Nilai mentah hanya tersedia dari shunt 0x104 atau frame 0x108.',
+  CAN_103_RANGE: 'Arus di luar rentang CAN 0x103 (−32.768 sampai +32.767 A). Nilai mentah hanya tersedia dari shunt 0x104 atau frame 0x108.',
   TEMPERATURE_UNAVAILABLE: 'Satu atau lebih sensor temperatur tidak tersedia atau meragukan. Suhu sel itu tidak terpantau.',
   OVER_TEMPERATURE: 'Suhu melampaui batas alarm.',
   BMS_INVALID: 'Data JK BMS tidak lengkap atau tidak valid.',

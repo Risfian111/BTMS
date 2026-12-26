@@ -95,7 +95,7 @@ class SampleBuffer {
 
   _seriesKeys() {
     return [
-      'pv', 'vb', 'pi', 'ia', 'ie', 'ib', 'pw', 'ah', 'wh', 'soc', 'tmin', 'tmax', 'tavg', 'dv', 'dt',
+      'pv', 'vi', 'vb', 'pi', 'ia', 'ie', 'ib', 'pw', 'ah', 'wh', 'soc', 'tmin', 'tmax', 'tavg', 'dv', 'dt',
       ...['cv', 'ct', 'tr', 'tf'].flatMap(key => Array.from({ length: this.n }, (_, i) => key + i))
     ];
   }

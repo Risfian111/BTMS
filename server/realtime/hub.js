@@ -22,6 +22,7 @@
 const log = require('../util/logger');
 const { mean, stdev } = require('../domain/statistics');
 const { LOAD_WARNINGS } = require('../domain/discharge');
+const { SENSOR_REASONS } = require('../pipeline/sensors');
 
 /**
  * Rata-rata tiap kanal pada jendela terakhir. Pembacaan alat pembanding
@@ -225,6 +226,7 @@ class RealtimeHub {
         thresholds: this.ctx.config.thresholds,
         warning: this.ctx.config.derived.warning,
         loadWarnings: LOAD_WARNINGS,
+        sensorReasons: SENSOR_REASONS,
         temperature: this.ctx.config.temperature,
         // Hanya-baca: dipakai UI untuk menampilkan cara kerja proteksi aktif.
         protection: this.ctx.config.protection,
