@@ -6,6 +6,8 @@
  * Penolakan (REJECT_CODES): payload tidak dapat dipakai sama sekali dan
  * TIDAK menghasilkan NormalizedSample. Penolakan dihitung di statistik
  * adapter (getStats().rejectedByCode) dan tidak pernah menghentikan server.
+ * Kode sejak DUPLICATE berasal dari mqtt/telemetry.js: payloadnya terbaca,
+ * tetapi waktu atau pengirimnya tidak dapat dipakai untuk sesi.
  *
  * Peringatan (WARNING_CODES): payload dipakai, tetapi sebagian nilai
  * dinyatakan tidak valid (null) atau ada anomali urutan/waktu. Peringatan
@@ -28,7 +30,13 @@ const REJECT_CODES = Object.freeze({
   CELL_ARRAY_INVALID: 'CELL_ARRAY_INVALID',
   TEMPERATURE_ARRAY_INVALID: 'TEMPERATURE_ARRAY_INVALID',
   TEMPERATURE_VALID_ARRAY_INVALID: 'TEMPERATURE_VALID_ARRAY_INVALID',
-  INVALID_FRAME: 'INVALID_FRAME'
+  INVALID_FRAME: 'INVALID_FRAME',
+  DUPLICATE: 'DUPLICATE',
+  FOREIGN_DEVICE: 'FOREIGN_DEVICE',
+  OUT_OF_ORDER: 'OUT_OF_ORDER',
+  TIMESTAMP_BACKWARDS: 'TIMESTAMP_BACKWARDS',
+  STALE_MEASUREMENT: 'STALE_MEASUREMENT',
+  LOG_LIMITED: 'LOG_LIMITED'
 });
 
 const REJECT_DESCRIPTIONS = Object.freeze({
@@ -42,7 +50,13 @@ const REJECT_DESCRIPTIONS = Object.freeze({
   CELL_ARRAY_INVALID: 'cell_voltages harus array sepanjang jumlah sel.',
   TEMPERATURE_ARRAY_INVALID: 'temperatures_c harus array sepanjang jumlah sel.',
   TEMPERATURE_VALID_ARRAY_INVALID: 'temperature_valid harus array sepanjang jumlah sel.',
-  INVALID_FRAME: 'Frame serial lama tidak dapat dibaca (JSON/seq).'
+  INVALID_FRAME: 'Frame serial lama tidak dapat dibaca (JSON/seq).',
+  DUPLICATE: 'Payload sama diterima lebih dari sekali; hanya dihitung.',
+  FOREIGN_DEVICE: 'Sesi sedang merekam perangkat lain.',
+  OUT_OF_ORDER: 'Sampel datang setelah sampel yang lebih baru.',
+  TIMESTAMP_BACKWARDS: 'Waktu pengukuran tidak maju.',
+  STALE_MEASUREMENT: 'Sampel lebih tua dari mqtt.staleAfterMs dan tidak bersambung dengan sampel sebelumnya.',
+  LOG_LIMITED: 'Batas pencatatan per menit tercapai; jumlah payload yang tidak disimpan ada pada kolom detail.'
 });
 
 const WARNING_CODES = Object.freeze({
@@ -125,6 +139,70 @@ const WARNING_CODES = Object.freeze({
   simulated_payload: {
     severity: 'info',
     label: 'Payload bertanda simulated; sampel berlabel origin simulated.'
+  },
+  late_delivery: {
+    severity: 'info',
+    label: 'Sampel terlambat di jaringan, tetapi uptime dan seq bersambung; waktu perangkat dipakai.'
+  },
+  device_conflict: {
+    severity: 'warning',
+    label: 'Dua perangkat mengirim ke topic yang sama; pastikan hanya satu yang aktif saat pengujian.'
+  },
+  invalid_shunt: {
+    severity: 'warning',
+    label: 'Tegangan shunt di luar rentang shunt; estimasi arus tidak memakainya.'
+  },
+  can_current_out_of_range: {
+    severity: 'warning',
+    label: 'Arus mentah melampaui rentang int16 CAN 0x103; nilai tidak dipotong.'
+  },
+  ina_pack_frame_invalid: {
+    severity: 'warning',
+    label: 'CAN 0x103 tidak valid, tegangan shunt 0x104 tetap sah.'
+  },
+  raw_current_unavailable: {
+    severity: 'warning',
+    label: 'Arus mentah INA226 tidak diketahui atau tidak valid.'
+  },
+  calibration_mismatch: {
+    severity: 'warning',
+    label: 'Model kompensasi perangkat berbeda dari konfigurasi server.'
+  },
+  calibration_range: {
+    severity: 'warning',
+    label: 'Estimasi arus di luar rentang kalibrasi.'
+  },
+  estimate_inconsistent: {
+    severity: 'warning',
+    label: 'Estimasi arus dari perangkat tidak sesuai tegangan shunt.'
+  },
+  estimate_invalid: {
+    severity: 'warning',
+    label: 'Estimasi arus INA226 tidak valid.'
+  },
+  unknown_polarity: {
+    severity: 'warning',
+    label: 'Konvensi polaritas tidak dikenal; arah arus tidak ditetapkan.'
+  },
+  polarity_mismatch: {
+    severity: 'warning',
+    label: 'Arah arus INA226 dan JK BMS berlawanan; kanal INA226 tidak diintegrasikan.'
+  },
+  pack_voltage_from_cell_sum: {
+    severity: 'warning',
+    label: 'Tegangan pack INA226 tidak tersedia; ditampilkan jumlah enam sel JK.'
+  },
+  sensor_fault: {
+    severity: 'warning',
+    label: 'Kanal NTC tidak dapat dipakai.'
+  },
+  ntc_stuck_suspect: {
+    severity: 'warning',
+    label: 'Pembacaan NTC tidak berubah sementara sensor lain berubah.'
+  },
+  ntc_rest_offset: {
+    severity: 'info',
+    label: 'NTC berbeda dari sensor lain saat belum ada beban; periksa kalibrasi dan pemasangan.'
   },
   sign_corrected: {
     severity: 'info',

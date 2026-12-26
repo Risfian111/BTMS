@@ -28,15 +28,18 @@ class DeviceClock {
    * @param {object} [opts]
    * @param {number} [opts.windowSize=120]       jumlah sampel jendela min-filter
    * @param {number} [opts.maxOffsetJumpMs=5000]  lonjakan offset yang dianggap re-sinkron
+   * @param {number} [opts.resyncSamples=10]      sampel berturut-turut sebelum offset naik diterima
    */
-  constructor({ windowSize = 120, maxOffsetJumpMs = 5000 } = {}) {
+  constructor({ windowSize = 120, maxOffsetJumpMs = 5000, resyncSamples = 10 } = {}) {
     this.windowSize = windowSize;
     this.maxOffsetJumpMs = maxOffsetJumpMs;
+    this.resyncSamples = resyncSamples;
     this.reset();
   }
 
   reset() {
     this.offsets = [];
+    this.behind = 0;
     this.lastUptime = null;
     this.lastSampleMs = null;
     this.offsetMs = null;
@@ -68,6 +71,15 @@ class DeviceClock {
       // Offset turun drastis (mis. jam server dikoreksi): sinkron ulang.
       resynced = true;
       this.offsets = [];
+    }
+    // Offset yang terus lebih besar berarti jam server dimajukan, bukan
+    // keterlambatan jaringan. Tanpa ini semua sampel disebut kedaluwarsa
+    // sampai jendela minimum terganti.
+    this.behind = this.offsetMs !== null && raw - this.offsetMs > this.maxOffsetJumpMs ? this.behind + 1 : 0;
+    if (this.behind >= this.resyncSamples) {
+      resynced = true;
+      this.offsets = this.offsets.slice(1 - this.resyncSamples);
+      this.behind = 0;
     }
     this.offsets.push(raw);
     if (this.offsets.length > this.windowSize) this.offsets.shift();

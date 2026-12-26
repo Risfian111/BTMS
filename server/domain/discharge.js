@@ -1,5 +1,7 @@
 'use strict';
 
+/** Metadata sesi dan pemeriksaan beban wirewound. */
+
 const { theoreticalAt, cRate } = require('./load-model');
 
 function metadata(input, config) {
@@ -41,40 +43,92 @@ function metadata(input, config) {
     firmwareVersion:null, expectedFirmware:config.meta.expectedFirmware, processingVersion:config.meta.processingVersion,
     calibrationVersion:current.r100.version, calibrationVerified:current.r100.verified,
     calibration:{...current.r100}, integration:{...config.integration}, currentSource:current.primarySource,
+    inaHeadline:current.inaHeadline, polarity:{ina:current.polarity.ina,bms:current.polarity.bms},
     signConvention:current.signConvention, thresholds:config.thresholds
   };
 }
 
+/**
+ * Pemeriksaan beban, sebelum dan selama pengujian.
+ *
+ * Nilai teoritis hanya pembanding dan tidak pernah mengganti atau mengoreksi
+ * pembacaan sensor. Tidak adanya peringatan bukan pernyataan bahwa rangkaian
+ * aman: status yang tersedia hanya WARNING dan NO_WARNING.
+ *
+ * @param {object} meta  metadata sesi atau isian formulir
+ * @param {object|null} t  telemetri terkini; null = tidak ada data langsung
+ */
 function loadSnapshot(config, meta, t) {
+  const { load, thresholds, battery, alarms, current: currentConfig } = config;
   const count = meta?.wirewoundCount ?? null;
-  const r = meta?.resistorNominalOhm ?? config.load.resistorNominalOhm;
-  const rating = meta?.resistorPowerRatingW ?? config.load.resistorPowerRatingW;
+  const r = meta?.resistorNominalOhm ?? load.resistorNominalOhm;
+  const rating = meta?.resistorPowerRatingW ?? load.resistorPowerRatingW;
   const direct = t?.loadVoltageV;
   const v = direct ?? t?.pack?.voltage ?? config.derived.packNominalV;
-  const equivalentOhm = count ? r/count : null;
-  const {currentA, powerW} = theoreticalAt(v,equivalentOhm);
-  const per = count ? v*v/r : null;
+  const equivalentOhm = count ? r / count : null;
+  const { currentA, powerW } = theoreticalAt(v, equivalentOhm);
+  const per = count ? v * v / r : null;
   const i = t?.pack?.current ?? null;
-  const capacity = config.battery.effectiveCapacityAh;
+  const capacity = battery.effectiveCapacityAh;
+  const full = (1 << config.derived.cellCount) - 1;
+  const resting = i !== null && Math.abs(i) <= load.activeCurrentThresholdA;
+
   const warnings = [];
-  if (per > rating) warnings.push('RESISTOR_OVER_RATING');
-  if ((currentA ?? meta?.currentSetpoint) > config.thresholds.overCurrent) warnings.push('OVER_SYSTEM_CURRENT');
-  if (currentA > 32.767 || t?.current?.overflow) warnings.push('CAN_103_RANGE');
-  if (t?.validMask?.temp !== 63 || t?.cells?.some(c => c.uncertain)) warnings.push('TEMPERATURE_UNAVAILABLE');
-  if ((t?.temp?.alarmMax ?? t?.temp?.max) >= config.thresholds.overTemperature) warnings.push('OVER_TEMPERATURE');
-  if (!t?.bms?.online || !t.bms.alarmValid || t.bms.current == null || t?.validMask?.cell !== 63) warnings.push('BMS_INVALID');
-  if (t?.bms?.alarmBits) warnings.push('BMS_ALARM');
-  if (t?.canConnected !== true) warnings.push('CAN_UNVERIFIED');
-  if (!t?.pack?.valid) warnings.push('PACK_INVALID');
-  if (config.alarms.provisional) warnings.push('SAFETY_UNVERIFIED');
-  return { wirewoundCount:count, resistorNominalOhm:r, resistorPowerRatingW:rating, equivalentOhm,
-    voltageV:v, voltageBasis:direct != null ? 'MEASURED' : t?.pack?.voltage != null ? 'ESTIMATED_PACK' : 'ESTIMATED_NOMINAL',
-    theoreticalCurrentA:currentA, theoreticalPowerW:powerW, theoreticalCRate:cRate(currentA,capacity),
-    powerPerResistorW:per, ratingPct:per === null ? null : 100*per/rating, actualCurrentA:i,
-    actualPowerW:t?.pack?.power ?? null, actualCRate:cRate(i,capacity),
-    durationMin:i > config.load.activeCurrentThresholdA ? 60*capacity/i : null,
-    active:i === null ? null : i > config.load.activeCurrentThresholdA, warnings,
-    status:warnings.length ? 'WARNING' : 'NO_WARNING' };
+  const check = (code, active) => { if (active) warnings.push(code); };
+  check('NO_LIVE_DATA', !t);
+  check('RESISTOR_OVER_RATING', per > rating);
+  check('OVER_SYSTEM_CURRENT', (currentA ?? meta?.currentSetpoint) > thresholds.overCurrent);
+  check('CAN_103_RANGE', currentA > 32.767 || t?.current?.overflow);
+  check('TEMPERATURE_UNAVAILABLE', t?.validMask?.temp !== full || t?.cells?.some((c) => c.uncertain));
+  check('OVER_TEMPERATURE', (t?.temp?.alarmMax ?? t?.temp?.max) >= thresholds.overTemperature);
+  check('BMS_INVALID', !t?.bms?.online || !t.bms.alarmValid || t.bms.current == null || t?.validMask?.cell !== full);
+  check('BMS_ALARM', t?.bms?.alarmBits);
+  check('CAN_UNVERIFIED', t?.canConnected !== true);
+  check('PACK_INVALID', !t?.pack?.valid);
+  check('POLARITY_MISMATCH', t?.current?.polarityMismatch);
+  check('CELL_IMBALANCE', resting && t?.voltage?.delta >= alarms.levels.cellImbalance.warning);
+  check('NTC_REST_SPREAD', t?.temp?.restSpread >= config.temperature.plausibility.restSpreadWarnC);
+  check('CALIBRATION_UNVERIFIED', !currentConfig.r100.verified);
+  check('SAFETY_UNVERIFIED', alarms.provisional);
+
+  // Sisa muatan memakai SoC awal bila diisi operator. Tanpa itu baterai
+  // dianggap penuh di awal sesi dan anggapannya disebutkan.
+  const initial = meta?.initialSocPct ?? null;
+  const remainingAh = Math.max(0, capacity * (initial ?? 100) / 100 - (t?.energy?.ahNet ?? 0));
+  const loaded = i > load.activeCurrentThresholdA;
+  const basisA = loaded ? i : currentA ?? meta?.currentSetpoint ?? null;
+
+  return {
+    wirewoundCount: count, resistorNominalOhm: r, resistorPowerRatingW: rating, equivalentOhm,
+    voltageV: v, voltageBasis: direct != null ? 'MEASURED' : t?.pack?.voltage != null ? 'ESTIMATED_PACK' : 'ESTIMATED_NOMINAL',
+    theoreticalCurrentA: currentA, theoreticalPowerW: powerW, theoreticalCRate: cRate(currentA, capacity),
+    powerPerResistorW: per, ratingPct: per === null ? null : 100 * per / rating,
+    actualCurrentA: i, actualPowerW: t?.pack?.power ?? null, actualCRate: t?.current?.cRate ?? cRate(i, capacity),
+    durationMin: basisA > 0 ? 60 * remainingAh / basisA : null,
+    durationBasis: !(basisA > 0) ? null : loaded ? 'MEASURED_CURRENT' : count ? 'THEORETICAL_CURRENT' : 'SETPOINT_CURRENT',
+    remainingAh, chargeBasis: initial === null ? 'ASSUMED_FULL' : 'INITIAL_SOC',
+    active: i === null ? null : loaded, warnings,
+    status: warnings.length ? 'WARNING' : 'NO_WARNING'
+  };
 }
 
-module.exports = { metadata, loadSnapshot };
+/** Arti kode peringatan, dipakai dashboard, CSV, dan Excel. */
+const LOAD_WARNINGS = Object.freeze({
+  NO_LIVE_DATA: 'Tidak ada data langsung dari perangkat. Perhitungan memakai tegangan nominal.',
+  RESISTOR_OVER_RATING: 'Daya teoritis tiap resistor melebihi rating. Heatsink dan kipas tidak menjamin keamanan.',
+  OVER_SYSTEM_CURRENT: 'Arus teoritis melampaui batas arus sistem yang dikonfigurasi.',
+  CAN_103_RANGE: 'Arus di luar rentang CAN 0x103 (−32,768 sampai +32,767 A). Nilai mentah hanya tersedia dari shunt 0x104 atau frame 0x108.',
+  TEMPERATURE_UNAVAILABLE: 'Satu atau lebih sensor temperatur tidak tersedia atau meragukan. Suhu sel itu tidak terpantau.',
+  OVER_TEMPERATURE: 'Suhu melampaui batas alarm.',
+  BMS_INVALID: 'Data JK BMS tidak lengkap atau tidak valid.',
+  BMS_ALARM: 'Bit alarm JK BMS aktif. Periksa penyebabnya di BMS.',
+  CAN_UNVERIFIED: 'Status CAN belum dikonfirmasi perangkat.',
+  PACK_INVALID: 'Tegangan atau arus pack belum valid.',
+  POLARITY_MISMATCH: 'Arah arus INA226 dan JK BMS berlawanan. Periksa kabel sense shunt dan current.polarity.',
+  CELL_IMBALANCE: 'Selisih tegangan sel saat istirahat melewati batas perhatian.',
+  NTC_REST_SPREAD: 'NTC berbeda beberapa derajat saat baterai istirahat. Selisih suhu antarsel dipengaruhi offset kalibrasi.',
+  CALIBRATION_UNVERIFIED: 'Kompensasi R100 belum diverifikasi dengan alat ukur independen. INA226 EST bersifat estimasi.',
+  SAFETY_UNVERIFIED: 'Batas proteksi masih provisional, belum dicocokkan dengan pengaturan JK BMS dan datasheet sel.'
+});
+
+module.exports = { metadata, loadSnapshot, LOAD_WARNINGS };

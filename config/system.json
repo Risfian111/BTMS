@@ -6,7 +6,7 @@
     "department": "Teknik Instrumentasi FV-ITS",
     "serverVersion": "2.1.0",
     "processingVersion": "2.1.0",
-    "schemaVersion": 4,
+    "schemaVersion": 5,
     "expectedFirmware": {
       "mega": "Mega-REV5",
       "esp32": "ESP32S3-REV8",
@@ -59,6 +59,8 @@
   },
   "current": {
     "primarySource": "ina",
+    "inaHeadline": "compensated",
+    "inaHeadlineNote": "Nilai INA226 pada kartu utama, daya, C-rate, Ah dan Wh. compensated = INA226 EST (sama dengan AC01 di HMI, tetap UNVERIFIED sebelum kalibrasi independen). raw = arus mentah terdampak R100. Kedua kanal dan JK BMS selalu disimpan terpisah. Mode RAW selalu memakai raw.",
     "autoFallback": false,
     "fallbackOrder": [
       "ina",
@@ -67,6 +69,12 @@
     "invalidSamplesBeforeFallback": 3,
     "validSamplesBeforeReturn": 5,
     "signConvention": "discharge_positive",
+    "polarity": {
+      "ina": "discharge_positive",
+      "bms": "discharge_negative",
+      "overridePayload": false,
+      "note": "Tanda asli pembacaan saat discharge menurut pemasangan. REV4 (26 Des 2026) mencatat INA226 positif dan JK negatif. Log 25 Des 2026 menunjukkan INA226 negatif. Periksa setiap kali kabel sense shunt dilepas. overridePayload=true mengabaikan current_sign_convention dari perangkat."
+    },
     "inaShunt": {
       "ratedCurrentA": 100,
       "ratedVoltageMv": 75,
@@ -141,7 +149,8 @@
         "unit": "V",
         "direction": "high",
         "evaluateAtRestOnly": true,
-        "note": "Dievaluasi hanya saat beban tidak aktif: deltaV di bawah beban didominasi resistansi (S05: 0,476 V saat beban, <= 24 mV setelah ~70 s diam)."
+        "note": "Dievaluasi hanya saat beban tidak aktif: deltaV di bawah beban didominasi resistansi (S05: 0,476 V saat beban, <= 24 mV setelah ~70 s diam).",
+        "restSeconds": 120
       }
     },
     "tripInference": {
@@ -151,7 +160,16 @@
       "dropCurrentA": 0.2,
       "nearCutoffCellV": 2.7
     },
-    "staleAfterMs": 5000
+    "staleAfterMs": 5000,
+    "bmsAlarmBits": {
+      "4": "Tegangan sel berlebih (cell OVP)",
+      "5": "Tegangan pack berlebih (pack OVP)",
+      "6": "Arus charge berlebih (charge OCP)",
+      "11": "Tegangan sel kurang (cell UVP)",
+      "12": "Tegangan pack kurang (pack UVP)",
+      "13": "Arus discharge berlebih (discharge OCP)"
+    },
+    "bmsAlarmBitsNote": "Pemetaan mengikuti firmware Mega REV4. Verifikasi terhadap dokumen register JK BMS yang terpasang. Bit lain ditampilkan sebagai nomor bit."
   },
   "protection": {
     "debounceSamples": 3,
@@ -162,10 +180,22 @@
   "temperature": {
     "plausibility": {
       "outlierDeltaC": 15,
+      "coldOutlierDeltaC": 8,
       "minSensorsForOutlier": 3,
       "maxStepCPerSample": 5,
       "restOutlierSamples": 5,
-      "note": "Rentang valid memakai validation.temperature (di luar = null). Laju/outlier saat diam = suspect (nilai mentah tetap disimpan, tidak ikut statistik dan tidak memicu OT)."
+      "restSpreadWarnC": 4,
+      "note": "Rentang sah memakai validation.temperature. Batas sisi dingin lebih ketat karena sel tidak mungkin jauh lebih dingin dari sel lain, sedangkan sisi panas dilonggarkan agar pemanasan nyata tidak disebut gangguan. Pembacaan panas tetap memicu alarm walaupun dinilai tidak wajar."
+    },
+    "fault": {
+      "windowSamples": 60,
+      "badSamples": 5,
+      "recoverySamples": 60,
+      "singleRecoverySamples": 3,
+      "hotConfirmSamples": 10,
+      "riseBaselineSamples": 10,
+      "stuckOtherDeltaC": 0.5,
+      "note": "Kanal dengan badSamples pembacaan tidak wajar dalam windowSamples dikunci SENSOR_FAULT sampai recoverySamples pembacaan wajar berturut-turut. Kanal terkunci baru dapat memicu alarm suhu setelah hotConfirmSamples pembacaan panas yang konsisten."
     },
     "excludedChannels": [],
     "medianWindow": 3,
@@ -412,7 +442,12 @@
     "rebootUptimeDropMs": 1000,
     "storeIdleSamples": true,
     "allowedDeviceIds": [],
-    "allowedDeviceIdsNote": "Kosong = semua device_id diterima. Isi mis. [\"BTMS_ESP32S3\"] untuk menolak payload asing di broker publik."
+    "allowedDeviceIdsNote": "Kosong = semua device_id diterima. Isi mis. [\"BTMS_ESP32S3\"] untuk menolak payload asing di broker publik.",
+    "rejectLog": {
+      "enabled": true,
+      "maxPerMinute": 60,
+      "note": "Payload yang ditolak disimpan bersama kode alasan. Batas per menit mencegah broker publik memenuhi database."
+    }
   },
   "calibrationCapture": {
     "captureDurationS": 10,

@@ -77,6 +77,12 @@ function validate(system, calibration) {
   if (!['ina', 'bms', 'reference'].includes(cur.primarySource))
     fail('current.primarySource harus ina | bms | reference');
   if (cur.signConvention !== 'discharge_positive') fail('Polaritas keluaran harus discharge_positive');
+  if (!['raw', 'compensated'].includes(cur.inaHeadline)) fail('current.inaHeadline harus raw | compensated');
+  for (const key of ['ina', 'bms']) {
+    if (!['discharge_positive', 'discharge_negative'].includes(cur.polarity?.[key]))
+      fail(`current.polarity.${key} harus discharge_positive | discharge_negative`);
+  }
+  if (typeof cur.polarity.overridePayload !== 'boolean') fail('current.polarity.overridePayload harus boolean');
   if (!(cur.inaShunt.resistanceOhm > 0)) fail('current.inaShunt.resistanceOhm harus > 0');
   const expectedShunt = cur.inaShunt.ratedVoltageMv / 1000 / cur.inaShunt.ratedCurrentA;
   if (Math.abs(expectedShunt - cur.inaShunt.resistanceOhm) > 1e-9)
@@ -145,6 +151,17 @@ function validate(system, calibration) {
   if (!Number.isInteger(f.medianWindow) || f.medianWindow < 1 || f.medianWindow > 101 ||
       !(f.emaAlpha > 0 && f.emaAlpha <= 1) || !Number.isInteger(f.stuckSamples) || f.stuckSamples < 2)
     fail('Parameter filter suhu tidak sah');
+  const pl = f.plausibility;
+  if (![pl.outlierDeltaC, pl.coldOutlierDeltaC, pl.maxStepCPerSample, pl.restSpreadWarnC].every((x) => x > 0) ||
+      !Number.isInteger(pl.minSensorsForOutlier) || pl.minSensorsForOutlier < 3)
+    fail('temperature.plausibility tidak sah');
+  const fl = f.fault;
+  for (const key of ['windowSamples', 'badSamples', 'recoverySamples', 'singleRecoverySamples', 'hotConfirmSamples', 'riseBaselineSamples']) {
+    if (!Number.isInteger(fl[key]) || fl[key] < 1) fail(`temperature.fault.${key} harus bilangan bulat >= 1`);
+  }
+  if (fl.badSamples > fl.windowSamples) fail('temperature.fault.badSamples melebihi windowSamples');
+  if (!Array.isArray(f.excludedChannels) || f.excludedChannels.some((x) => !Number.isInteger(x) || x < 1 || x > n))
+    fail(`temperature.excludedChannels harus daftar nomor sensor 1..${n}`);
   const plan = system.testPlan;
   if (!plan.cellSpacingMm.includes(system.session.defaultCellSpacingMm))
     fail('session.defaultCellSpacingMm harus termasuk testPlan.cellSpacingMm');
@@ -169,6 +186,25 @@ function validate(system, calibration) {
     fail('protection.debounceSamples minimal 1');
 }
 
+/**
+ * Satu batas peringatan untuk mesin proteksi dan dashboard. Sumbernya dua:
+ * thresholds.warningRatio dan alarms.levels.*.warning. Yang dipakai selalu
+ * yang lebih dini memperingatkan, sehingga tidak ada batas yang naik.
+ */
+function warningLimits(system) {
+  const th = system.thresholds;
+  const lv = system.alarms.levels;
+  const band = (th.cellOverVoltage - th.cellUnderVoltage) * (1 - th.warningRatio);
+  const limits = {
+    ov: Math.min(lv.cellOverVoltage.warning, th.cellOverVoltage - band),
+    uv: Math.max(lv.cellUnderVoltage.warning, th.cellUnderVoltage + band),
+    oc: Math.min(lv.overCurrent.warning, th.overCurrent * th.warningRatio),
+    ot: Math.min(lv.overTemperature.warning, th.overTemperature * th.warningRatio)
+  };
+  for (const key of Object.keys(limits)) limits[key] = Math.round(limits[key] * 1e6) / 1e6;
+  return limits;
+}
+
 function build(system, calibration) {
   validate(system, calibration);
   const b = system.battery;
@@ -185,6 +221,7 @@ function build(system, calibration) {
       packNominalV: b.cellCount * b.nominalCellVoltage,
       packOverVoltage: b.cellCount * system.thresholds.cellOverVoltage,
       packUnderVoltage: b.cellCount * system.thresholds.cellUnderVoltage,
+      warning: warningLimits(system),
       capacityRetentionEstimatePct: (b.effectiveCapacityAh / b.nominalCapacityAh) * 100,
       // Ketidakpastian delta-V (jalur serial lama berbasis selisih simpul).
       cellVoltageUncertainty: calibration.uncertainty.nodeVoltageV * Math.SQRT2,

@@ -16,6 +16,7 @@ class SessionEnergy {
     this.startMs = session.startedMs ?? null;
     this.final = null;
     this.rejected = 0;
+    this.rejectReasons = {};
     this.method = null;
     this.channels = Object.fromEntries(['selected', 'raw', 'compensated', 'bms'].map(label =>
       [label, new EnergyIntegrator({ ...this.config.integration, label })]));
@@ -25,8 +26,11 @@ class SessionEnergy {
     for (const integrator of Object.values(this.channels || {})) integrator.markBreak();
   }
 
-  reject() {
-    if (this.channels) this.rejected++;
+  /** Payload yang diterima selama sesi tetapi tidak dipakai, dihitung per alasan. */
+  reject(code = 'UNSPECIFIED') {
+    if (!this.channels) return;
+    this.rejected++;
+    this.rejectReasons[code] = (this.rejectReasons[code] || 0) + 1;
   }
 
   snapshot() {
@@ -43,6 +47,7 @@ class SessionEnergy {
         ahCharge: valid ? s.ahCharge : null, whCharge: powerDuration > 0 ? s.whCharge : null,
         ahNet: valid ? ah - s.ahCharge : null, whNet: wh === null ? null : wh - s.whCharge,
         quality: { ...q, rejectedSamples: this.rejected + q.totalSamples - q.validSamples,
+          rejectReasons: { ...this.rejectReasons },
           complete: valid && !q.missingDurationS && !q.energyMissingDurationS }
       };
     };
@@ -61,11 +66,11 @@ class SessionEnergy {
     return this.snapshot();
   }
 
-  stopSession() {
+  /** @param {number} [endMs] akhir sesi; diisi eksplisit saat pengolahan ulang. */
+  stopSession(endMs = Date.now()) {
     this.final = this.snapshot();
     if (this.channels && this.startMs !== null) {
       const {firstMs,lastMs} = this.channels.selected;
-      const endMs = Date.now();
       const q = this.final.quality;
       q.sessionDurationS = Math.max(0,endMs-this.startMs)/1000;
       q.beforeFirstS = firstMs == null ? q.sessionDurationS : Math.max(0,firstMs-this.startMs)/1000;
