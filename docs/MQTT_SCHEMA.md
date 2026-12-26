@@ -1,64 +1,157 @@
-# Kontrak MQTT ESP32-S3
+# Kontrak Data MQTT
 
-## Transport dan konfigurasi
+Dokumen ini menjelaskan pesan yang dikirim ESP32-S3, aturan penerimaan di server, dan pengaturan broker.
 
-Gateway REV8 memublikasikan JSON UTF-8 dengan `schema_version=2`, QoS 0, tanpa retain. Parameter bawaan kompatibel dengan perangkat penelitian, yaitu `mqtt://broker.hivemq.com:1883` dan topik `btms/its/cahyo/telemetry/raw`. Broker publik tidak menjamin asal atau kerahasiaan data. Jangan kirim identitas pribadi atau rahasia. Gunakan broker terkontrol dengan autentikasi dan TLS untuk data yang memerlukan jaminan asal. Identitas perangkat dan nomor urut saja tidak membuktikan keaslian.
+## 1. Koneksi
 
-| Variabel lingkungan Node.js | Padanan pada gateway lokal | Keterangan |
-|---|---|---|
-| `MQTT_URL` | `MQTT_SERVER`, `MQTT_PORT` | URL lengkap pada server. Host dan port terpisah pada ESP32. |
-| `MQTT_TOPIC` | `MQTT_TOPIC` | Topik hardware harus sama pada kedua sisi. |
-| `MQTT_CLIENT_ID` | `MQTT_CLIENT_ID` | Gunakan ID berbeda untuk setiap koneksi. |
-| `MQTT_TLS` | `MQTT_TLS`, `MQTT_ROOT_CA` | Nilai 1 mengaktifkan TLS. Tentukan port TLS yang sesuai dan CA PEM pada gateway. |
-| `MQTT_USERNAME`, `MQTT_PASSWORD` | Nama yang sama | Isi secara lokal. Gateway menolak autentikasi tanpa TLS. |
+| Parameter | Nilai bawaan | Pengaturan server | Pengaturan ESP32-S3 (`secrets.h`) |
+|---|---|---|---|
+| Broker | `mqtt://broker.hivemq.com:1883` | `MQTT_URL` | `MQTT_SERVER`, `MQTT_PORT` |
+| Topic | `btms/its/cahyo/telemetry/raw` | `MQTT_TOPIC` | `MQTT_TOPIC` |
+| Client ID | acak setiap server menyala | `MQTT_CLIENT_ID` | `MQTT_CLIENT_ID` |
+| TLS | tidak aktif | `MQTT_TLS=1` | `MQTT_TLS`, `MQTT_ROOT_CA` |
+| Nama pengguna dan kata sandi | kosong | `MQTT_USERNAME`, `MQTT_PASSWORD` | nama yang sama |
+| QoS dan retain | QoS 0, tanpa retain | - | - |
 
-Konfigurasi target publik berasal dari `config/system.json` dan header hasil `node tools/sync-firmware.js`. Pengaturan lokal gateway menggunakan `secrets.h` yang diabaikan Git. Perubahan lingkungan proses Node.js tidak dikirim ke perangkat. Pastikan sertifikat dan waktu ESP32 memadai jika memakai TLS. Jalur TLS dan autentikasi memerlukan uji broker tersendiri.
+Nilai bawaan berada di `config/system.json`. Pengaturan pribadi ditulis di `.env` (server) dan `secrets.h` (ESP32-S3). Kedua berkas itu diabaikan Git.
+
+- Server dan ESP32-S3 harus memakai broker dan topic yang sama. Mengubah `.env` tidak mengubah perangkat.
+- Gunakan client ID yang berbeda untuk setiap koneksi. Broker memutus klien lama bila ID yang sama tersambung lagi.
+- `MQTT_TLS=1` mengubah skema `mqtt://` menjadi `mqtts://` dan port 1883 menjadi 8883. Untuk broker dengan CA sendiri, tambahkan `NODE_EXTRA_CA_CERTS=C:\lokasi\ca.pem` pada lingkungan Windows sebelum menjalankan server.
+- Server menyambung ulang setiap 3 s bila koneksi terputus. Data dinyatakan basi (`DATA_STALE`) setelah 5 s tanpa sampel.
+
+> **Broker publik tidak memiliki kendali akses.** Siapa pun dapat membaca dan mengirim pesan pada topic yang sama. Untuk pengambilan data, gunakan broker sendiri dengan TLS dan kata sandi bila memungkinkan. Sebagai pengaman tambahan, isi `ingest.allowedDeviceIds` dengan `["BTMS_ESP32S3"]` agar ID perangkat lain ditolak. Pengaman ini tidak membuktikan keaslian pengirim.
+
+## 2. Alur MQTT
 
 ```mermaid
-flowchart LR
-  A[CAN satu seq] --> B[Validitas dan estimasi sekali]
-  B --> C[Nextion]
-  B --> D[Antrean terbaru]
-  D --> E{Data masih segar}
-  E -->|Ya| F[Serialisasi dan cek ukuran]
-  E -->|Tidak| G[Buang pesan kedaluwarsa]
-  F --> H[MQTT QoS 0]
-  H --> I[Node.js menyimpan payload asli]
-  I --> J[Validasi dan deteksi duplikat]
-  J --> K[Dashboard dan ekspor]
+flowchart TD
+  A["ESP32-S3: satu siklus CAN"] --> B["Antrean berisi satu data terbaru"]
+  B --> C{"Umur data < 5 s dan broker tersambung?"}
+  C -->|"tidak"| X["Dibuang, tidak dikirim ulang"]
+  C -->|"ya"| D["Publikasi JSON, QoS 0"]
+  D --> E["Broker"] --> F["Server"]
+  F --> G{"JSON sah, paling besar 8192 byte,<br/>array enam elemen, seq 0-255?"}
+  G -->|"tidak"| R["Ditolak dan dicatat di ingest_rejects"]
+  G -->|"ya"| H{"Sudah pernah diterima?"}
+  H -->|"ya"| I["Dihitung sebagai duplikat"]
+  H -->|"tidak"| J{"Urutan dan waktu maju,<br/>perangkat sesuai sesi?"}
+  J -->|"tidak"| R
+  J -->|"ya"| K["Diproses, disimpan, dan disiarkan"]
 ```
 
-## Kolom gateway REV8
+## 3. Payload REV7 (format yang dipakai saat ini)
 
-Nilai sensor yang gagal direpresentasikan dengan `null`. Nol sah hanya jika flag, koneksi dan uji plausibilitas mengizinkan. Semua array memiliki enam posisi sesuai urutan sensor. Nomor bit pertama untuk sensor pertama ialah nol.
+Payload REV7 tidak memiliki `schema_version`, sehingga server memperlakukannya sebagai skema 1. Contoh berikut diambil dari sesi S06 pada 25 Desember 2026 pukul 17:26:59 WIB:
+
+```json
+{
+  "device_id": "BTMS_ESP32S3",
+  "seq": 221,
+  "source": "esp32_can",
+  "cell_voltages": [3.215, 3.145, 3.215, 3.203, 3.209, 3.183],
+  "total_cell_voltage": 19.17,
+  "bms_current_a": -10.108,
+  "bms_current_valid": true,
+  "pack_voltage_v": 18.778,
+  "pack_current_a": -6.367,
+  "pack_power_w": -120,
+  "shunt_voltage_mv": -4.78,
+  "ina_pack_valid": true,
+  "ina_shunt_valid": true,
+  "ina_valid": true,
+  "alarm_bits": 0,
+  "alarm_valid": true,
+  "cell_voltage_valid": true,
+  "can_connected": true,
+  "uptime_ms": 2532250,
+  "temperatures_c": [42.38, 22.31, 22.19, -8.29, 20.75, 17.87],
+  "temperature_valid": [true, true, true, true, true, true],
+  "ntc_valid_mask": 63,
+  "ntc_valid": true
+}
+```
+
+Tiga hal pada contoh ini perlu diperhatikan:
+
+- Arus INA226 bernilai negatif karena polaritas pemasangan saat itu berbeda dari sekarang. Lihat bagian Polaritas pada [HARDWARE_CONFIGURATION.md](HARDWARE_CONFIGURATION.md).
+- `pack_current_a` adalah arus mentah yang terdampak R100. Dari `shunt_voltage_mv` −4.78 mV, INA226 EST bernilai −10.055 A, sedangkan JK BMS membaca −10.108 A.
+- Perangkat menandai TT01 (42.38 °C) dan TT04 (−8.29 °C) sah, padahal kedua sensor itu bermasalah. Karena itu server tetap menilai kewajaran setiap sensor.
+
+## 4. Payload REV8 (skema 2)
+
+REV8 mempertahankan semua nama kolom REV7 dan menambah kolom berikut.
 
 | Kolom | Arti |
 |---|---|
-| `schema_version`, `firmware_version`, `device_id`, `source` | Versi skema MQTT 2, target ESP32S3-REV8, identitas BTMS_ESP32S3, sumber esp32_can. Versi skema basis data terpisah. |
-| `seq`, `uptime_ms`, `measurement_timestamp` | Nomor siklus uint8, millis gateway ketika frame pertama tiba, UTC pengukuran bernilai null karena tidak tersedia jam tervalidasi. Uptime bukan waktu Unix. |
-| `can_connected`, `can_bus_off`, `can_rx_mask` | Koneksi CAN, TXBO MCP2515 gateway jika diketahui dan mask kehadiran ID mulai 0x100 pada bit 0 sampai 0x10A pada bit 10. |
-| `cell_voltages`, `total_cell_voltage` | Tegangan JK langsung per sel dalam V dan jumlah hanya ketika keenam sel sah. |
-| `cell_voltage_valid`, `cell_voltage_valid_mask` | Kelengkapan keenam sel dan validitas masing-masing kanal. |
-| `pack_voltage_v`, `pack_voltage_valid` | Tegangan INA226 dalam V dari 0x108 jika sah atau 0x103. Validitasnya dapat tetap benar ketika arus 0x103 melampaui rentang. |
-| `pack_current_a`, `pack_power_w`, `ina_pack_valid` | Arus signed A dan daya signed W asli 0x103 serta flag gabungannya. Daya 0x103 beresolusi 1 W. |
-| `pack_current_kind` | RAW atau COMPENSATED menurut mode dari 0x108. UNKNOWN jika metadata tidak tersedia. |
-| `can_current_out_of_range` | Indikasi pelampauan representasi 0x103. Lihat [protokol CAN](CAN_PROTOCOL.md). |
-| `shunt_voltage_mv`, `ina_shunt_valid`, `ina_valid` | mV mentah 0x104 dan flag shunt. `ina_valid` merupakan irisan validitas pack lama dan shunt untuk klien terdahulu. |
-| `ina_current_raw_a`, `ina_raw_valid`, `ina_raw_source` | Arus mentah bertanda dari CAN_108, atau SHUNT_MV bila dihitung dari shunt. UNKNOWN ketika tidak tersedia. |
-| `ina_current_compensated_a`, `ina_compensated_valid` | Estimasi signed A yang juga dipakai AC01. Nilai sah secara numerik dapat berstatus UNVERIFIED. |
-| `ina_power_raw_w`, `ina_power_compensated_w` | Tegangan bus × arus masing-masing dengan satuan W. Keduanya memerlukan tegangan sah. |
-| `bms_current_a`, `bms_current_valid` | Arus JK asli dengan tanda, dalam A. Magnitudo ditampilkan pada AC02. |
-| `current_sign_convention` | INA_POSITIVE_BMS_NEGATIVE untuk discharge. Backend mempertahankan nilai input lalu membalik tanda JK pada kanal normalisasi. |
-| `calibration_mode`, `calibration_version`, `calibration_gain`, `calibration_offset_a` | Mode gateway, identitas model, gain tanpa satuan dan offset bertanda dalam A. |
-| `calibration_verified`, `calibration_status`, `calibration_source` | Status verifikasi efektif, kondisi kalibrasi dan sumber SHUNT_MV, RAW_A atau UNKNOWN. Sumber RAW_A hanya dipakai bila arus mentah dinyatakan eksplisit. |
-| `temperatures_c`, `temperature_valid`, `ntc_valid_mask`, `ntc_valid` | Temperatur hasil konversi Mega sebelum filter server dalam °C, flag per sensor, mask enam bit dan status kelengkapan. |
-| `ntc_adc_raw`, `ntc_adc_rail_low_mask`, `ntc_adc_rail_high_mask` | ADC pertama setelah settling dan mask rail dari lima pembacaan. Periksa `can_rx_mask` dan nilai ADC sebelum menafsirkan mask nol pada pengirim lama. |
-| `alarm_bits`, `alarm_valid` | uint32 bit alarm JK yang tidak diubah. Tidak ada status MOSFET terkonfirmasi pada firmware ini. |
+| `schema_version` | 2 |
+| `firmware_version` | `ESP32S3-REV8` |
+| `measurement_timestamp` | `null`, karena perangkat tidak memiliki jam UTC |
+| `can_bus_off`, `can_rx_mask` | Status bus-off MCP2515 dan frame yang diterima. Bit 0 = 0x100, bit 10 = 0x10A |
+| `can_current_out_of_range` | Arus melampaui rentang CAN 0x103 |
+| `pack_voltage_valid` | Validitas tegangan INA226, terpisah dari arus |
+| `pack_current_kind` | Isi `pack_current_a`: `RAW`, `COMPENSATED`, atau `UNKNOWN` |
+| `ina_current_raw_a`, `ina_raw_valid`, `ina_raw_source` | Arus mentah bertanda. Sumbernya `CAN_108`, `SHUNT_MV`, atau `UNKNOWN` |
+| `ina_current_compensated_a`, `ina_compensated_valid` | INA226 EST bertanda, nilai yang sama dengan AC01 pada HMI |
+| `ina_power_raw_w`, `ina_power_compensated_w` | Tegangan INA226 × arus masing-masing |
+| `current_sign_convention` | Mis. `INA_POSITIVE_BMS_NEGATIVE` untuk keadaan discharge. Dibuat dari `current.polarity` oleh `tools/sync-firmware.js` |
+| `calibration_mode`, `calibration_version`, `calibration_gain`, `calibration_offset_a` | Model R100 yang dipakai perangkat |
+| `calibration_verified`, `calibration_status`, `calibration_source` | Status verifikasi dan sumber perhitungan |
+| `cell_voltage_valid_mask` | Validitas tiap sel. Bit 0 = sel 1 |
+| `ntc_adc_raw`, `ntc_adc_rail_low_mask`, `ntc_adc_rail_high_mask` | Nilai ADC dan penanda batas bawah atau atas |
 
-## Sumber arus dan kompatibilitas
+Kanal yang gagal selalu dikirim sebagai `null`. Tidak ada kolom REV7 yang berubah arti. Skema payload terpisah dari versi skema database.
 
-- Pada REV8, satu snapshot memasok AC01 dan MQTT. Nilai estimasi memakai tegangan 0x104 jika tersedia. Resolusi CAN 0,01 mV menyebabkan selisih kecil terhadap kandidat pada CSV USB Mega yang memakai register INA226 sebelum kuantisasi CAN. Bandingkan berdasarkan siklus dan resolusi, bukan kesamaan seluruh digit.
-- Data REV7 belum memiliki versi model atau arus estimasi eksplisit. Server dapat menghitung ulang dari shunt valid menurut konfigurasi sesi. Untuk arus gabungan versi lama tanpa shunt, periksa deklarasi `current.legacyPackKind` terhadap mode Mega yang benar. Gunakan UNKNOWN bila sumber belum diketahui. Jangan menerapkan asumsi ini secara massal pada arsip lama.
-- Gateway mempertahankan satu antrean snapshot terbaru. Sampel yang tertimpa saat broker lambat tidak dikirim ulang. Pesan berumur 5 s atau lebih dibuang. Saat CAN terputus setelah pernah aktif, satu pesan diagnostik memakai seq terakhir dan uptime deteksi gangguan. Semua kanal ukur menjadi null. Saat tidak ada koneksi broker, pemberitahuan ini bisa tidak sampai.
-- Ukuran buffer serialisasi 3072 byte dan paket PubSubClient 4096 byte. Gateway memeriksa alokasi JSON, panjang serialisasi, panjang topik dan overhead MQTT. Payload yang tidak muat tidak dipotong. Uji beban, latensi dan penggunaan heap aktual pada ESP32 tetap diperlukan.
-- Data simulator wajib menggunakan jalur simulasi terpisah. Pengujian codec dan kompilasi pada [panduan perangkat](HARDWARE_CONFIGURATION.md) tidak menerbitkan pesan.
+Ukuran penyangga: REV7 memakai JSON 1536 byte dan paket 2048 byte, sedangkan REV8 memakai JSON 3072 byte dan paket 4096 byte. Payload yang tidak muat tidak dipotong, melainkan tidak dikirim.
+
+## 5. Aturan penerimaan di server
+
+### 5.1 Waktu dan urutan
+
+- **Waktu pengukuran** diperkirakan dari `uptime_ms` ditambah selisih terkecil antara waktu terima dan uptime pada 120 sampel terakhir. Dengan cara ini, keterlambatan jaringan tidak menggeser waktu pengukuran.
+- **Duplikat** dikenali dari gabungan perangkat, urutan penyalaan (boot), `seq`, dan uptime. `seq` saja tidak cukup karena berulang setiap 256 siklus.
+- **Reboot** dikenali dari uptime yang turun. Integrasi diputus dan dicatat sebagai data hilang.
+- **Sampel terlambat** tetap dipakai bila uptime dan `seq` membuktikan bahwa sampel itu bersambung. Sampel ini mendapat peringatan `late_delivery`.
+- **Celah** `seq` dihitung sebagai paket hilang. Integrasi hanya diputus bila jarak waktunya lebih dari 5 s.
+
+### 5.2 Kode penolakan
+
+Payload berikut tidak dipakai. Kode, waktu, dan isi pesannya disimpan pada tabel `ingest_rejects` dan ditampilkan di halaman Database.
+
+| Kode | Arti |
+|---|---|
+| `INVALID_INPUT`, `INVALID_JSON`, `NOT_AN_OBJECT` | Bukan objek JSON yang sah |
+| `PAYLOAD_TOO_LARGE` | Lebih dari 8192 byte |
+| `SIMULATED_IN_LIVE` | Bertanda `"simulated": true` |
+| `DEVICE_NOT_ALLOWED` | `device_id` tidak terdaftar pada `ingest.allowedDeviceIds` |
+| `SEQ_INVALID` | `seq` bukan bilangan bulat 0–255 |
+| `CELL_ARRAY_INVALID`, `TEMPERATURE_ARRAY_INVALID`, `TEMPERATURE_VALID_ARRAY_INVALID` | Jumlah elemen array tidak enam |
+| `DUPLICATE` | Sudah pernah diterima. Hanya dihitung, isinya tidak disimpan |
+| `FOREIGN_DEVICE` | Sesi sedang merekam perangkat lain |
+| `OUT_OF_ORDER` | Datang setelah sampel yang lebih baru |
+| `TIMESTAMP_BACKWARDS` | Waktu pengukuran tidak maju |
+| `STALE_MEASUREMENT` | Berumur lebih dari 5 s dan tidak bersambung |
+| `LOG_LIMITED` | Lebih dari 60 penolakan per menit. Jumlah sisanya ada pada kolom `detail` |
+
+### 5.3 Peringatan per sampel
+
+Peringatan tidak menolak payload. Kanal yang bermasalah menjadi `null`, lalu kodenya disimpan pada kolom `warnings`. Contohnya `ina_pack_invalid`, `ina_pack_frame_invalid`, `can_current_out_of_range`, `polarity_mismatch`, `calibration_mismatch`, `sensor_fault`, `seq_gap`, dan `device_reboot`. Daftar lengkap beserta artinya ada di `server/ingest/errors.js`.
+
+## 6. Sumber nilai arus
+
+Server memilih sumber INA226 EST dengan urutan tetap, tanpa menebak dari besar angka:
+
+1. `ina_current_compensated_a` yang disertai `calibration_version` (REV8).
+2. Dihitung dari `shunt_voltage_mv` yang sah (REV7, persamaan sama dengan HMI).
+3. Dihitung dari arus yang dinyatakan mentah, yaitu `ina_current_raw_a` atau `pack_current_a` dengan `pack_current_kind = RAW`.
+4. Selain itu, INA226 EST kosong dan statusnya `UNKNOWN`.
+
+Rinciannya ada di [CURRENT_COMPENSATION_R100.md](CURRENT_COMPENSATION_R100.md).
+
+## 7. Simulasi
+
+Data simulasi tidak boleh masuk ke topic perangkat asli.
+
+- `npm run sim` tidak memakai MQTT. Data disimpan di `data/sim/` dengan database terpisah.
+- `node tools/sim-publisher.js` mengirim payload bertanda `"simulated": true` dengan `device_id` `BTMS_SIM` ke `mqtt.simTopic`. Alat ini menolak topic perangkat asli.
+- Server dalam mode hardware menolak payload bertanda simulasi (`SIMULATED_IN_LIVE`).
