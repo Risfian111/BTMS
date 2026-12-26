@@ -66,13 +66,14 @@ function research(rows, config, validation = [], options = {}) {
     if (legacy) return { timestamp:r.timestamp, elapsed_s:r.elapsed_s, seq:r.seq,
       measurement_quality:'LEGACY_UNVERIFIED', protection_state:r.status };
     const serial = r.current_method === 'SERIAL_LEGACY';
-    const raw = r.ina_current_raw_signed_a;
-    const normalized = r.sign_known === 1 || serial;
+    // Arah tidak dapat dipastikan selama INA226 dan JK BMS berlawanan. Kanal
+    // INA226 dikosongkan; menebak tandanya akan menyembunyikan salah pasang.
+    const known = r.sign_known === 1 || serial;
+    const pick = (valid, value) => known && (serial || valid === 1) ? value : null;
     return { ...r,
-      current_A:normalized ? r.current_A : null,
-      ina_raw_normalized_a:serial ? r.current_A : normalized && r.valid_ina_current === 1 ? raw : null,
-      ina_est_normalized_a:normalized && r.valid_compensated_current === 1
-        ? r.ina_current_compensated_signed_a : null,
+      current_A:known ? r.current_A : null,
+      ina_raw_normalized_a:pick(r.valid_ina_current, r.ina_current_raw_normalized_a),
+      ina_est_normalized_a:pick(r.valid_compensated_current, r.ina_current_compensated_normalized_a),
       bms_current_normalized_a:serial || r.valid_bms_current === 1 ? r.bms_current_normalized_a : null,
       discharge_power_w:Number.isFinite(r.power_W) ? Math.max(0, r.power_W) : null
     };

@@ -131,17 +131,23 @@ class SessionManager {
       err.code = 'NO_SESSION';
       throw err;
     }
+    const { vRef = null, iRef = null } = record;
+    // Persen terhadap pembanding hanya bermakna bila pembandingnya cukup besar.
+    const pct = (value, ref, minimum) => value === null || !Number.isFinite(ref) || Math.abs(ref) < minimum || ref === 0
+      ? null : 100 * (value - ref) / Math.abs(ref);
+    const minI = this.cfg.analysis?.mapeMinReferenceA ?? 0;
+    const minV = this.cfg.validation.packVoltage.min;
+    const value = (key) => record[key]?.mean ?? null;
     const entry = {
       timestamp: new Date().toISOString(),
-      vIna: record.vIna ?? null,
-      vRef: record.vRef ?? null,
-      vErrorPct: (record.vIna != null && record.vRef)
-        ? ((record.vIna - record.vRef) / record.vRef) * 100 : null,
-      iIna: record.iIna ?? null,
-      iRef: record.iRef ?? null,
-      iErrorPct: (record.iIna != null && Number.isFinite(record.iRef) && record.iRef !== 0 &&
-        Math.abs(record.iRef) >= (this.cfg.analysis?.mapeMinReferenceA ?? 0))
-        ? ((record.iIna - record.iRef) / record.iRef) * 100 : null,
+      vIna: value('vIna'), vRef, vErrorPct: pct(value('vIna'), vRef, minV),
+      iIna: value('iIna'), iRef, iErrorPct: pct(value('iIna'), iRef, minI),
+      iEst: value('iEst'), iEstErrorPct: pct(value('iEst'), iRef, minI),
+      iBms: value('iBms'), iBmsErrorPct: pct(value('iBms'), iRef, minI),
+      vBms: value('vBms'), vBmsErrorPct: pct(value('vBms'), vRef, minV),
+      iInaStd: record.iIna?.std ?? null, iEstStd: record.iEst?.std ?? null, iBmsStd: record.iBms?.std ?? null,
+      samples: record.samples ?? null, windowS: record.windowS ?? null, stable: record.stable ?? null,
+      calibrationVersion: record.calibrationVersion ?? null,
       note: record.note || null
     };
     this.validations.push(entry);
@@ -198,6 +204,33 @@ class SessionManager {
     return summary;
   }
 
+  /**
+   * Ringkasan sesi yang terputus, dihitung ulang dari sampel yang tersimpan
+   * di SQLite. Integrasi tidak dilanjutkan; nilai akhirnya berasal dari
+   * sampel terakhir.
+   */
+  recover(session, samples) {
+    const summary = new SessionSummary(this.cfg);
+    let first = null;
+    let last = null;
+    for (const { telemetry } of samples) {
+      summary.update(telemetry, telemetry.status);
+      first ??= telemetry;
+      last = telemetry;
+    }
+    // Penghitung komunikasi berjalan sejak server menyala, bukan sejak sesi dimulai.
+    const link = {};
+    for (const key of ['lostPackets', 'duplicates', 'invalidFrames']) {
+      link[key] = last?.communication?.[key] - first?.communication?.[key];
+      if (!(link[key] >= 0)) link[key] = null;
+    }
+    const result = summary.build(session, session.events, link, last?.energy ?? null);
+    let events = null;
+    try { events = path.basename(this.csv.writeEvents(session, session.events)); }
+    catch (err) { if (err.code !== 'EEXIST') log.error('session', `Gagal menyimpan events sesi ${session.id} (${err.code || 'IO'})`); }
+    return { ...result, integration: last?.energy ?? null, files: { data: session.fileName, events, validation: null } };
+  }
+
   _appendIndex(summary) {
     const list = this._readIndex(this.indexPath);
     if (this.listSessions().some((s) => s.id === summary.sessionId)) throw new Error('ID sesi sudah digunakan');
@@ -213,7 +246,10 @@ class SessionManager {
       wh: summary.energy.wh,
       stopReason: summary.stopReason,
       storageErrors: summary.storageErrors,
-      eventCount: summary.eventCount
+      eventCount: summary.eventCount,
+      tripCount: summary.bms?.tripCount ?? null,
+      tempMax: summary.temperature?.max ?? null,
+      currentAvg: summary.current?.avg ?? null
     });
     fs.mkdirSync(path.dirname(this.indexPath), { recursive: true });
     const tempPath = `${this.indexPath}.${randomUUID()}.tmp`;

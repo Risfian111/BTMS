@@ -1,6 +1,12 @@
 'use strict';
 
-// Urutan dan satuan bersama untuk CSV sesi dan ekspor basis data.
+/**
+ * Kolom pengukuran bersama untuk CSV sesi dan ekspor basis data.
+ *
+ * *_signed_a      tanda asli sensor
+ * *_normalized_a  discharge positif, charge negatif
+ * Kosong berarti tidak tersedia atau tidak valid. Nol berarti terukur nol.
+ */
 const bit = v => v == null ? null : Number(!!v);
 const iso = ms => Number.isFinite(ms) ? new Date(ms).toISOString() : null;
 const wib = ms => Number.isFinite(ms) ? iso(ms + 7 * 3600000).replace('Z', '+07:00') : null;
@@ -13,7 +19,8 @@ function measurements(t = {}, status = {}, n = 6) {
   const r = {
     source:t.source, device_id:t.deviceId, firmware_version:t.firmwareVersion,
     schema_version:t.schemaVersion, processing_version:t.processingVersion,
-    timestamp_wib:wib(t.tServerMs), measurement_timestamp:iso(t.measurementMs), device_uptime_ms:t.tArduino,
+    timestamp_wib:wib(t.tServerMs), measurement_timestamp:iso(t.measurementMs), delivery_latency_ms:t.latencyMs,
+    device_uptime_ms:t.tArduino,
     pack_voltage_ina_v:p.voltageIna, pack_voltage_bms_v:p.cellSumBms, delta_pack_voltage_v:p.deltaV,
     voltage_source:p.voltageSource, cell_avg_v:u.avg, cell_std_v:u.std,
     cell_min_v:u.min, cell_min_index:u.minCell, cell_max_v:u.max, cell_max_index:u.maxCell,
@@ -21,7 +28,10 @@ function measurements(t = {}, status = {}, n = 6) {
     temp_delta_c:temp.delta, alarm_max_c:temp.alarmMax, alarm_sensor:temp.alarmSensor,
     shunt_voltage_mv:p.shuntVoltageMv, ina_current_raw_signed_a:i.raw,
     ina_current_compensated_signed_a:i.compensated, bms_current_raw_signed_a:i.signedBms,
-    ina_current_normalized_a:i.ina, bms_current_normalized_a:i.bms,
+    ina_current_raw_normalized_a:i.rawNormalized, ina_current_compensated_normalized_a:i.compensatedNormalized,
+    ina_current_normalized_a:i.ina, bms_current_normalized_a:i.bms, ina_current_raw_source:i.rawSource,
+    ina_polarity:i.polarity?.ina, bms_polarity:i.polarity?.bms, polarity_source:i.polarity?.source,
+    polarity_mismatch:bit(i.polarityMismatch),
     current_magnitude_a:i.magnitude, current_direction:i.direction,
     current_method:i.method, sign_known:bit(i.signKnown), can_current_out_of_range:bit(i.overflow),
     difference_a:i.differenceA, deviation_pct:i.deviationPct, c_rate_actual:i.cRate,

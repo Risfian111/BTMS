@@ -31,7 +31,9 @@ function metadataLines(session, cfg) {
     effective_capacity_ah:b.effectiveCapacityAh, nameplate_capacity_ah:b.nominalCapacityAh,
     shunt:'1x external shunt '+shunt.ratedCurrentA+'A/'+shunt.ratedVoltageMv+'mV',
     current_method:'1x INA226 pack measurement, JK BMS pack current comparison, R100 onboard installed',
-    current_A:'Arus terpilih. Discharge positif dan charge negatif. Lihat current_method per sampel.',
+    current_A:'Kanal utama. Discharge positif dan charge negatif. Lihat current_method per sampel.',
+    current_headline:m.inaHeadline || cfg.current.inaHeadline,
+    sensor_polarity:m.polarity || { ina:cfg.current.polarity.ina, bms:cfg.current.polarity.bms },
     voltage_method:'MQTT memakai enam tegangan sel JK secara langsung. Lihat voltage_source.',
     compensation:m.calibration || cfg.current.r100, integration:m.integration || cfg.integration,
     analysis:cfg.analysis, min_comparison_a:cfg.current.comparisonMinCurrentA,
@@ -142,13 +144,14 @@ class CsvWriter {
 
     const lines = [
       'id,t_start,t_end,type,source,parameter,target,actual,unit,threshold,' +
-      'current_flowing,acknowledged,note'
+      'current_flowing,acknowledged,note,category,severity,uncertain,end_note'
     ];
     for (const e of events) {
       lines.push(canonicalRow([
         e.id, e.tStart, e.tEnd || '', e.type, e.source, e.parameter,
         e.target || '', e.actual === null ? '' : e.actual, e.unit, e.threshold,
-        bit(e.currentFlowing), bit(e.acknowledged), e.note
+        bit(e.currentFlowing), bit(e.acknowledged), e.note,
+        e.category, e.severity, bit(e.uncertain), e.endNote
       ]));
     }
     fs.writeFileSync(file, lines.join('\n') + '\n', { flag: 'wx' });
@@ -161,13 +164,16 @@ class CsvWriter {
     fs.mkdirSync(dir, { recursive: true });
     const file = path.join(dir, path.basename(session.fileName, '.csv') + '_validation.csv');
 
-    const lines = ['timestamp,v_ina226,v_reference,v_error_pct,' +
-                   'i_ina226,i_reference,i_error_pct,note'];
+    // Tujuh kolom awal sama dengan versi lama. i_ina226 = arus mentah,
+    // discharge positif, rata-rata pada window_s terakhir.
+    const lines = ['timestamp,v_ina226,v_reference,v_error_pct,i_ina226,i_reference,i_error_pct,note,' +
+      'i_ina226_est,i_est_error_pct,i_bms,i_bms_error_pct,v_bms,v_bms_error_pct,' +
+      'i_ina226_std,i_est_std,i_bms_std,samples,window_s,stable,calibration_version'];
     for (const r of records) {
       lines.push(canonicalRow([
-        r.timestamp,
-        r.vIna, r.vRef, r.vErrorPct,
-        r.iIna, r.iRef, r.iErrorPct, r.note
+        r.timestamp, r.vIna, r.vRef, r.vErrorPct, r.iIna, r.iRef, r.iErrorPct, r.note,
+        r.iEst, r.iEstErrorPct, r.iBms, r.iBmsErrorPct, r.vBms, r.vBmsErrorPct,
+        r.iInaStd, r.iEstStd, r.iBmsStd, r.samples, r.windowS, bit(r.stable), r.calibrationVersion
       ]));
     }
     fs.writeFileSync(file, lines.join('\n') + '\n', { flag: 'wx' });

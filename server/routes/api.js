@@ -53,6 +53,7 @@ function createApiRouter(ctx) {
     res.json({
       battery: ctx.config.battery, load:ctx.config.load, current:ctx.config.current, integration:ctx.config.integration,
       thresholds: ctx.config.thresholds,
+      warning: ctx.config.derived.warning,
       validation: ctx.config.validation,
       testPlan: ctx.config.testPlan,
       derived: ctx.config.derived,
@@ -60,8 +61,8 @@ function createApiRouter(ctx) {
     });
   });
 
-  // Memuat ulang kalibrasi tanpa restart penuh. Berguna saat penyetelan
-  // offset berulang di tahap validasi sensor.
+  // Memuat ulang konfigurasi dan kalibrasi tanpa restart, misalnya setelah
+  // memperbaiki current.polarity. Ditolak selama sesi berjalan.
   router.post('/config/reload-calibration', (req, res) => {
     if (ctx.sessions.getState().active) {
       return res.status(409).json({
@@ -73,8 +74,8 @@ function createApiRouter(ctx) {
     try {
       const fresh = configLoader.reload();
       ctx.applyConfig(fresh);
-      log.info('api', 'kalibrasi dimuat ulang');
-      res.json({ ok: true, calibration: fresh.calibration });
+      log.info('api', 'konfigurasi dimuat ulang');
+      res.json({ ok: true, calibration: fresh.calibration, current: fresh.current });
     } catch (err) {
       res.status(400).json({ ok: false, error: err.message });
     }
@@ -94,8 +95,10 @@ function createApiRouter(ctx) {
     const q = req.query;
     const filtered = ctx.sessions.listSessions().filter(s => {
       const m = s.metadata || {};
-      const day = new Date(Date.parse(s.startedAt)+7*3600000).toISOString().slice(0,10);
-      return (!q.date || day === q.date) && (!q.from || day >= q.from) && (!q.to || day <= q.to) &&
+      const started = Date.parse(s.startedAt);
+      // Tanggal WIB. Sesi tanpa waktu mulai yang sah tidak lolos filter tanggal.
+      const day = Number.isFinite(started) ? new Date(started+7*3600000).toISOString().slice(0,10) : null;
+      return (!q.date || day === q.date) && (!q.from || day && day >= q.from) && (!q.to || day && day <= q.to) &&
         ['wirewoundCount','cellSpacingMm','repetition'].every(k => !q[k] || String(m[k]) === q[k]) &&
         (!q.workingFluid || [m.workingFluid, m.workingFluidCode].includes(q.workingFluid));
     });
@@ -216,6 +219,12 @@ function createApiRouter(ctx) {
       receivedAt,seq:t.seq,quality:t.quality ?? 'UNKNOWN',validity:t.validity ?? null,
       warnings:t.warnings ?? [],status:t.status?.state ?? t.status?.overall ?? 'UNKNOWN'
     }))});
+  });
+
+  // Payload yang diterima broker tetapi tidak dipakai, beserta alasannya.
+  router.get('/database/rejects', (req, res) => {
+    const limit = Math.max(1, Math.min(Number.parseInt(req.query.limit, 10) || 100, 1000));
+    res.json(ctx.database.listRejects({ sessionId: req.query.session || null, limit }));
   });
 
   router.get('/events', (req, res) => {

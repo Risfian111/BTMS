@@ -20,6 +20,31 @@
  */
 
 const log = require('../util/logger');
+const { mean, stdev } = require('../domain/statistics');
+const { LOAD_WARNINGS } = require('../domain/discharge');
+
+/**
+ * Rata-rata tiap kanal pada jendela terakhir. Pembacaan alat pembanding
+ * dicatat manusia, sehingga satu sampel sesaat tidak mewakili nilainya.
+ */
+function captureWindow(buffer, t, { captureDurationS, minSamples, maxStdA }) {
+  const from = t.tServerMs - captureDurationS * 1000;
+  const items = buffer.items?.filter((s) => s.t > from) ?? [];
+  const channel = (key, now) => {
+    const values = items.map((s) => s[key]).filter(Number.isFinite);
+    if (!values.length && Number.isFinite(now)) values.push(now);
+    return { mean: values.length ? mean(values) : null, std: values.length > 1 ? stdev(values) : null, n: values.length };
+  };
+  const { current: i = {}, pack } = t;
+  const vIna = pack.voltageIna ?? (pack.voltageSource === 'ina_pack' ? pack.voltage : null);
+  const out = {
+    windowS: captureDurationS, samples: Math.max(1, items.length),
+    vIna: channel('vi', vIna), vBms: channel('vb', pack.cellSumBms),
+    iIna: channel('ia', i.rawNormalized ?? i.raw), iEst: channel('ie', i.compensatedNormalized), iBms: channel('ib', i.bms)
+  };
+  out.stable = items.length >= minSamples && [out.iIna, out.iEst, out.iBms].every((c) => c.std === null || c.std <= maxStdA);
+  return out;
+}
 
 function sessionError(code, message) {
   return Object.assign(new Error(message), { code });
@@ -31,6 +56,31 @@ class RealtimeHub {
     this.ctx = ctx;           // { config, buffer, sessions, protection, getLinkStatus }
     this.lastTelemetry = null;
     this._wire();
+  }
+
+  /** Operator memasukkan arus discharge sebagai angka positif. */
+  _recordValidation(payload) {
+    const session = this._active(payload?.id);
+    const { config, buffer, sessions } = this.ctx;
+    const t = this.lastTelemetry;
+    const link = this.ctx.getLinkStatus();
+    if (!Number.isFinite(t?.tServerMs) || t.tServerMs < session.startedMs ||
+        Date.now() - t.tServerMs > config.alarms.staleAfterMs || link.stale || link.state !== 'ONLINE') {
+      throw sessionError('STALE_VALIDATION', 'Tidak ada sampel terkini dalam sesi');
+    }
+    const { vRef = null, iRef = null } = payload ?? {};
+    const window = captureWindow(buffer, t, config.calibrationCapture);
+    const usable = (ref, ...channels) => ref === null || (Number.isFinite(ref) && channels.some((c) => c.mean !== null));
+    if ((vRef === null && iRef === null) || !usable(vRef, window.vIna, window.vBms) ||
+        !usable(iRef, window.iIna, window.iEst, window.iBms)) {
+      throw sessionError('INVALID_REFERENCE', 'Masukkan nilai alat pembanding untuk kanal yang sedang valid');
+    }
+    const entry = sessions.addValidation({
+      ...window, vRef, iRef, calibrationVersion: t.current?.calibration?.version ?? null,
+      note: typeof payload.note === 'string' ? payload.note.trim().slice(0, 500) || null : null
+    });
+    this.io.emit('validation', entry);
+    return { entry };
   }
 
   _wire() {
@@ -69,30 +119,7 @@ class RealtimeHub {
         return { session: this.ctx.sessions.getState() };
       });
 
-      action('validation:record', (payload) => {
-        const session = this._active(payload?.id);
-        const t = this.lastTelemetry;
-        const link = this.ctx.getLinkStatus();
-        const staleAfterMs = this.ctx.config.alarms.staleAfterMs;
-        if (!Number.isFinite(t?.tServerMs) || t.tServerMs < session.startedMs ||
-            Date.now() - t.tServerMs > staleAfterMs || link.stale || link.state !== 'ONLINE') {
-          throw sessionError('STALE_VALIDATION', 'Tidak ada sampel terkini dalam sesi');
-        }
-        const vIna = t.pack.voltageIna ?? (t.pack.voltageSource === 'ina_pack' ? t.pack.voltage : null);
-        const iIna = t.current?.raw;
-        const vRef = payload?.vRef;
-        const iRef = payload?.iRef;
-        if ((vRef == null && iRef == null) ||
-            (vRef != null && (!Number.isFinite(vRef) || !Number.isFinite(vIna))) ||
-            (iRef != null && (!Number.isFinite(iRef) || !Number.isFinite(iIna)))) {
-          throw sessionError('INVALID_REFERENCE', 'Masukkan pembanding untuk kanal INA226 yang valid');
-        }
-        const entry = this.ctx.sessions.addValidation({
-          vIna, vRef, iIna, iRef, note: typeof payload.note === 'string' ? payload.note : null
-        });
-        this.io.emit('validation', entry);
-        return { entry };
-      });
+      action('validation:record', (payload) => this._recordValidation(payload));
 
       action('event:acknowledge', (id) => {
         const ok = this.ctx.protection.acknowledge(id);
@@ -141,7 +168,9 @@ class RealtimeHub {
       throw err;
     }
     try {
-      protection.resetSession();
+      // Event yang masih terbuka ditutup di database, lalu dibuka lagi sebagai event sesi ini.
+      const closed = protection.resetSession();
+      this.ctx.persistEvents?.(closed, null);
       protection.setLoadRequested?.(false);
       buffer.clear();
     } catch (err) {
@@ -194,6 +223,9 @@ class RealtimeHub {
       config: {
         cellCount: this.ctx.config.derived.cellCount,
         thresholds: this.ctx.config.thresholds,
+        warning: this.ctx.config.derived.warning,
+        loadWarnings: LOAD_WARNINGS,
+        temperature: this.ctx.config.temperature,
         // Hanya-baca: dipakai UI untuk menampilkan cara kerja proteksi aktif.
         protection: this.ctx.config.protection,
         source: this.ctx.source,
