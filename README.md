@@ -148,6 +148,7 @@ Pengujian memakai folder dan database sementara, serta broker lokal. Pengujian t
 
 | Dokumen | Isi |
 |---|---|
+| [FINAL_REPORT](docs/FINAL_REPORT.md) | Laporan akhir revisi 2.1.0 dan checklist sebelum pengambilan data |
 | [SYSTEM_ARCHITECTURE](docs/SYSTEM_ARCHITECTURE.md) | Susunan sistem, aliran data, proteksi, API |
 | [HARDWARE_CONFIGURATION](docs/HARDWARE_CONFIGURATION.md) | Pin, sensor, beban, firmware |
 | [CAN_PROTOCOL](docs/CAN_PROTOCOL.md) | Frame CAN 0x100–0x10A |

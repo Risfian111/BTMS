@@ -8,7 +8,7 @@ Laporan ini memuat hasil pengujian perangkat lunak versi 2.1.0 pada 26 Desember 
 
 | Kelompok | Perintah | Hasil |
 |---|---|---|
-| Uji unit dan regresi | `npm run test:pipeline` | 207 uji lulus, 0 gagal |
+| Uji unit dan regresi | `npm run test:pipeline` | 208 uji lulus, 0 gagal |
 | Jalur sesi sampai CSV | `npm run test:pipeline` | lulus |
 | Adaptor MQTT dan SQLite | `npm run test:mqtt` | lulus |
 | Proteksi | `npm run test:protection` | 11 uji lulus |
@@ -18,7 +18,7 @@ Laporan ini memuat hasil pengujian perangkat lunak versi 2.1.0 pada 26 Desember 
 | Parameter dan kompilasi firmware | `npm run test:firmware` | lulus, tanpa flashing |
 | Tampilan dashboard di Chrome | 6 skenario | 0 galat JavaScript, 0 permintaan gagal |
 | Workbook di Excel 16 | pembukaan dan hitung ulang | 0 galat rumus |
-| Aplikasi Flutter | `flutter analyze`, `flutter test` | 0 temuan, 10 uji lulus |
+| Aplikasi Flutter | `flutter analyze`, `flutter test`, `flutter build web` | 0 temuan, 10 uji lulus, build web berhasil |
 | Pemasangan dari nol | klon baru, `npm install`, `npm start`, `npm test` | lulus tanpa Visual Studio |
 | Kredensial pada repositori | pemindaian seluruh berkas | 0 temuan |
 
@@ -93,6 +93,7 @@ Migrasi dijalankan pada **salinan** database penelitian. Database aslinya tidak 
 | Isi tabel lama sebelum dan sesudah | identik (SHA-256) |
 | Pemeriksaan integritas dan kunci asing | `ok`, 0 pelanggaran |
 | Waktu | 2.4–3.8 s |
+| Pengembalian ke program versi lama | program lama menyala, jumlah sampel utuh |
 
 ## 5. Firmware
 
@@ -155,7 +156,7 @@ Butir berikut memerlukan perangkat dan **belum boleh dianggap berhasil**:
 7. Kalibrasi keenam NTC pada suhu di atas 29 °C.
 8. Kapasitas 22 Ah.
 9. Perekaman lebih dari satu jam tanpa henti dengan perangkat.
-10. Aplikasi pada ponsel Android.
+10. Aplikasi pada ponsel Android dan desktop Windows.
 
 ## 10. Mengulang pengujian
 

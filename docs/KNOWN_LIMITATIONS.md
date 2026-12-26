@@ -73,7 +73,7 @@ Dokumen ini memuat hal yang belum terbukti, belum tersedia, atau berada di luar 
 
 ## 9. Aplikasi Flutter
 
-Aplikasi hanya diperiksa dengan `flutter analyze`, uji widget, dan tampilan pada peramban. Pemasangan pada ponsel Android belum diuji. Kendali sesi, ekspor, dan pengolahan ulang hanya ada pada dashboard web.
+Aplikasi hanya diperiksa dengan `flutter analyze`, uji widget, build web, dan tampilan pada peramban. Pemasangan pada ponsel Android dan desktop Windows belum diuji. Kendali sesi, ekspor, dan pengolahan ulang hanya ada pada dashboard web.
 
 ## 10. Yang perlu dikerjakan berikutnya
 

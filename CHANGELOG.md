@@ -55,7 +55,7 @@ Cabang `revision/btms-r100-wirewound`. Skema database 5, format CSV `BTMS-4`, ve
 - Ekspor dan pengolahan ulang dijalankan terpisah, sehingga perekaman tidak terganggu.
 - Berkas `.env.example` dan pemeriksaan ruang disk.
 - Penyelarasan parameter firmware dari `config/system.json` (`tools/sync-firmware.js`).
-- Lima belas dokumen pada folder `docs` dan pengujian otomatis yang diperluas.
+- Enam belas dokumen pada folder `docs` dan pengujian otomatis yang diperluas.
 
 ### Perubahan yang perlu diketahui pengguna
 
