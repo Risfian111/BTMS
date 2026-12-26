@@ -117,6 +117,7 @@ async function main() {
     // Celah 9 detik tidak dijembatani. Waktunya memakai uptime perangkat, bukan waktu terima.
     assert.equal(energy.quality.missingDurationS,9);
     assert.equal(energy.quality.integratedDurationS,0.5);
+    assert.equal(energy.quality.gapCount,1);
     assert.equal(energy.quality.complete,false);
     assert.ok(Math.abs(energy.whDischarge-19.2*energy.ahDischarge)<1e-9);
     assert.ok(Math.abs(energy.raw.ahDischarge-10*0.5/3600)<1e-9);
@@ -125,6 +126,7 @@ async function main() {
       const raw = db.prepare('SELECT payload FROM raw_frames ORDER BY sample_id').pluck().all();
       assert.deepEqual(raw,[frame(254,4000),frame(255,4250),frame(8,13250),frame(9,13500)]);
       assert.equal(db.prepare('SELECT COUNT(*) FROM v_measurements WHERE ina_est_norm_a IS NOT NULL').pluck().get(),4);
+      assert.deepEqual(db.prepare('SELECT gap_count FROM measurement_samples ORDER BY sample_id').pluck().all(),[0,0,1,1]);
       // Duplikat cukup dihitung, payload rusak disimpan beserta alasannya.
       const rejects = db.prepare('SELECT code,payload,session_id FROM ingest_rejects').all();
       assert.equal(rejects.length,1);

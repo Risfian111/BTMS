@@ -139,6 +139,21 @@ test('gap komunikasi panjang tidak dijembatani; estimasi dipisah', () => {
   assert.equal(s.quality.missingStatus, 'SIGNIFICANT');
 });
 
+test('celah tetap terhitung bila kesinambungan sudah diputus atau ujungnya tidak sah', () => {
+  const integ = new EnergyIntegrator({ maxGapMs: 5000, deadbandA: 0 });
+  integ.update(0, -10, 20);
+  integ.markBreak();                // mis. perangkat menyala ulang
+  integ.update(8000, -10, 20);
+  integ.update(20000, null, 20);    // sampel pertama setelah putus tidak sah
+  integ.update(21000, -10, 20);
+  integ.markBreak();                // terputus sebentar, bukan celah
+  integ.update(23000, -10, 20);
+  const { quality, ahDischarge } = integ.snapshot();
+  assert.equal(quality.gapCount, 2);
+  close(quality.missingDurationS, 23);
+  assert.equal(ahDischarge, 0);
+});
+
 test('duplikat dan out-of-order diabaikan', () => {
   const integ = new EnergyIntegrator({ deadbandA: 0 });
   integ.update(0, -10, 20);
@@ -177,6 +192,7 @@ test('jeda disengaja dicatat sebagai excluded, bukan missing', () => {
   integ.update(32000, -10, 20);
   const s = integ.snapshot();
   close(s.quality.excludedDurationS, 30);
+  assert.equal(s.quality.gapCount, 0);
   close(s.quality.missingDurationS, 0);
   close(s.ahDischarge, 20 / 3600, 1e-12);
 });

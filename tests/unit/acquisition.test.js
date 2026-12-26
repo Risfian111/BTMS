@@ -151,6 +151,9 @@ test('timestamp mundur, duplikat, stale, rollover, gap dan interval invalid',()=
   const end=tick(271);
   near(end.energy.quality.integratedDurationS,3);
   near(end.energy.quality.missingDurationS,14);
+  // Satu celah 260 -> 270 s. Muatan yang hilang hanya perkiraan dan tidak ditambahkan.
+  assert.equal(end.energy.quality.gapCount,1);
+  near(end.energy.quality.estimatedMissingAhDischarge,est(4.67)*10/3600);
   assert.equal(end.energy.quality.complete,false);
   assert.ok(end.energy.quality.rejectedSamples>=4);
   assert.equal(a.stopSession().ahDischarge,end.energy.ahDischarge);

@@ -8,7 +8,7 @@ Laporan ini memuat hasil pengujian perangkat lunak versi 2.1.0 pada 26 Desember 
 
 | Kelompok | Perintah | Hasil |
 |---|---|---|
-| Uji unit dan regresi | `npm run test:pipeline` | 206 uji lulus, 0 gagal |
+| Uji unit dan regresi | `npm run test:pipeline` | 207 uji lulus, 0 gagal |
 | Jalur sesi sampai CSV | `npm run test:pipeline` | lulus |
 | Adaptor MQTT dan SQLite | `npm run test:mqtt` | lulus |
 | Proteksi | `npm run test:protection` | 11 uji lulus |

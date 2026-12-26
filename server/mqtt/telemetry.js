@@ -108,15 +108,15 @@ class MqttTelemetryAdapter extends SessionEnergy {
       s.warnings.push({ code: 'device_conflict', message: `Dua perangkat mengirim bersamaan (${this.last.deviceId} dan ${s.deviceId}).` });
     }
     if (this.channels) this.device = key;
-    // Celah dinilai dari waktu. Nomor urut hanya memutus integrasi bila urutannya
-    // sendiri tidak dapat ditentukan (seq mundur tanpa uptime).
-    const ambiguous = s.flags.seqGap === null && s.warnings.some((w) => w.code === 'seq_discontinuity');
-    if (!prev || s.deviceRebooted || (step ?? measured - prev.measured) > maxGapMs || ambiguous) this.markBreak();
-
     const useUptime = stamp == null && s.uptimeMs !== null;
     const byUptime = step !== null && useUptime && prev.useUptime && cfg.integration.timeBase === 'device';
     const integratedAt = byUptime ? prev.integratedAt + step : measured;
-    if (prev && prev.useUptime !== useUptime) this.markBreak();
+    // Celah pada uptime dinilai integrator. Di sini kesinambungan diputus bila
+    // dasar waktunya berganti atau urutannya sendiri tidak dapat ditentukan
+    // (seq mundur tanpa uptime).
+    const ambiguous = s.flags.seqGap === null && s.warnings.some((w) => w.code === 'seq_discontinuity');
+    if (!prev || s.deviceRebooted || ambiguous || prev.useUptime !== useUptime ||
+      (!byUptime && (step ?? measured - prev.measured) > maxGapMs)) this.markBreak();
 
     // -- Arus dan energi ---------------------------------------------------------
     const current = measurement(s, p, cfg);

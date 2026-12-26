@@ -125,6 +125,9 @@ class EnergyIntegrator {
     const sinceLast = this.lastMs === null ? 0 : tMs - this.lastMs;
     if (this.firstMs === null) this.firstMs = tMs;
     this.lastMs = tMs;
+    // Celah dihitung dari jarak antarsampel, juga bila pemanggil sudah memutus
+    // kesinambungan. Jeda yang disengaja bukan celah.
+    if (sinceLast > this.maxGapMs && this.pendingBreak !== 'excluded') this.gapCount++;
 
     const currentValid = isFiniteNumber(currentA);
     const voltageValid = isFiniteNumber(voltageV) && voltageV > 0;
@@ -165,7 +168,6 @@ class EnergyIntegrator {
       const chg1 = Math.max(i, 0);
       if (dt > this.maxGapMs) {
         this.missingMs += dt;
-        this.gapCount++;
         // Estimasi (bukan pengukuran): rata-rata arus kedua ujung gap.
         this.estMissingDisAms += ((dis0 + dis1) / 2) * dt;
         this.estMissingChgAms += ((chg0 + chg1) / 2) * dt;
