@@ -31,6 +31,11 @@ function header(c) {
       range[0] >= range[1] || range.some(a => Math.abs(a) > shunt.ratedCurrentA)) {
     throw new Error('Rentang kalibrasi tidak sah');
   }
+  const sign = (key) => {
+    const value = c.current.polarity[key];
+    if (!['discharge_positive', 'discharge_negative'].includes(value)) throw new Error('Polaritas arus tidak sah');
+    return value === 'discharge_positive' ? 'POSITIVE' : 'NEGATIVE';
+  };
   const broker = new URL(c.mqtt.url);
   if (broker.username || broker.password || !['mqtt:', 'mqtts:'].includes(broker.protocol) ||
       !/^[A-Za-z0-9.-]+$/.test(broker.hostname) ||
@@ -44,6 +49,7 @@ function header(c) {
     '#define MODEL_VERSION "' + m.version + '"',
     '#define GATEWAY_VERSION "' + c.meta.expectedFirmware.esp32 + '"',
     '#define MEGA_VERSION "' + c.meta.expectedFirmware.mega + '"',
+    '#define CURRENT_SIGN_CONVENTION "INA_' + sign('ina') + '_BMS_' + sign('bms') + '"',
     '#define BROKER_DEFAULT_HOST "' + broker.hostname + '"',
     '#define BROKER_DEFAULT_PORT ' + (broker.port || (broker.protocol === 'mqtts:' ? 8883 : 1883)),
     '#define BROKER_DEFAULT_TLS ' + Number(broker.protocol === 'mqtts:'),

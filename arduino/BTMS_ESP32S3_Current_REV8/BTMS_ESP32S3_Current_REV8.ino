@@ -436,7 +436,7 @@ void publishTelemetry(const Telemetry& t) {
   else doc["can_bus_off"] = nullptr;
   doc["can_rx_mask"] = t.rxMask;
   doc["can_current_out_of_range"] = t.overflow;
-  doc["current_sign_convention"] = "INA_POSITIVE_BMS_NEGATIVE";
+  doc["current_sign_convention"] = CURRENT_SIGN_CONVENTION;
   doc["calibration_mode"] = MODEL_NAME;
   doc["calibration_gain"] = INA_GAIN;
   doc["calibration_offset_a"] = INA_ZERO_A;

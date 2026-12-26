@@ -19,6 +19,16 @@ test('Mega dan ESP32 menggunakan parameter dari konfigurasi yang sama', () => {
   safe.current.r100.mode = 'COMPENSATED';
   safe.current.r100.verified = false;
   assert.throws(() => header(safe), /verifikasi/);
+
+  // Orientasi sensor pada payload mengikuti konfigurasi, tidak ditulis tetap di sketsa.
+  assert.match(header(config), /CURRENT_SIGN_CONVENTION "INA_POSITIVE_BMS_NEGATIVE"/);
+  const turned = structuredClone(config);
+  turned.current.polarity.ina = 'discharge_negative';
+  assert.match(header(turned), /CURRENT_SIGN_CONVENTION "INA_NEGATIVE_BMS_NEGATIVE"/);
+  turned.current.polarity.bms = 'otomatis';
+  assert.throws(() => header(turned), /Polaritas/);
+  assert.match(fs.readFileSync(path.join(root, boards[1], boards[1] + '.ino'), 'utf8'),
+    /doc\["current_sign_convention"\] = CURRENT_SIGN_CONVENTION;/);
 });
 
 test('MQTT berjalan tanpa ACK HMI, memiliki batas ukuran, tanpa rahasia bawaan', () => {
