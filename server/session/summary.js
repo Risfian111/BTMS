@@ -30,7 +30,7 @@ class SessionSummary {
     this.packV = { start: null, end: null };
     this.temp = { max: null, maxSensor: null, sum: 0, n: 0, start: null, end: null };
     this.bms = { onlineCount: 0, maxDeviation: null, tripCount: 0 };
-    this.energy = { ah: 0, wh: 0, ahArduino: null };
+    this.energy = { ah: null, wh: null, ahArduino: null };
     this.validations = [];
   }
 
@@ -48,7 +48,7 @@ class SessionSummary {
     this.lastSeq = d.seq;
 
     if (d.pack.current !== null) {
-      const a = Math.abs(d.pack.current);
+      const a = d.pack.current;
       this.current.sum += a;
       this.current.n++;
       if (this.current.max === null || a > this.current.max) this.current.max = a;
@@ -59,7 +59,7 @@ class SessionSummary {
       this._trackMax(this.current, 'spreadMax', d.pack.currentSpread);
     }
     if (d.pack.power !== null) {
-      const p = Math.abs(d.pack.power);
+      const p = d.pack.power;
       if (this.power.max === null || p > this.power.max) this.power.max = p;
     }
 
@@ -98,14 +98,14 @@ class SessionSummary {
     this.validations.push(record);
   }
 
-  build(session, events, linkStatus) {
+  build(session, events, linkStatus, integration = null) {
     const durationSec = session.stoppedAt
       ? (new Date(session.stoppedAt) - new Date(session.startedAt)) / 1000
       : (Date.now() - new Date(session.startedAt).getTime()) / 1000;
 
     // Jumlah sampel yang diharapkan tidak boleh lebih kecil dari yang
     // benar-benar diterima, kalau tidak lossPct bisa menjadi negatif.
-    const expected = Math.max(
+    const expected = Math.max(1,
       this.count,
       Math.round(durationSec * 1000 / this.cfg.logging.intervalMs)
     );
@@ -123,8 +123,8 @@ class SessionSummary {
       startedAt: session.startedAt,
       stoppedAt: session.stoppedAt,
       durationSec: Math.round(durationSec),
-      targetDurationSec: session.metadata.targetDurationMin * 60,
-      completionPct: round(
+      targetDurationSec: session.metadata.targetDurationMin ? session.metadata.targetDurationMin * 60 : null,
+      completionPct: !session.metadata.targetDurationMin ? null : round(
         (durationSec / (session.metadata.targetDurationMin * 60)) * 100, 1),
 
       samples: {
@@ -169,11 +169,11 @@ class SessionSummary {
       },
 
       energy: {
-        ah: round(this.energy.ah, 4),
-        wh: round(this.energy.wh, 3),
+        ah: integration?.ahDischarge ?? this.energy.ah,
+        wh: integration?.whDischarge ?? this.energy.wh,
         ahArduino: round(this.energy.ahArduino, 4),
         deviationPct: round(ahDev, 2),
-        capacityUsedPct: round(
+        capacityUsedPct: this.energy.ah === null ? null : round(
           (this.energy.ah / this.cfg.battery.capacityAh) * 100, 2)
       },
 

@@ -75,8 +75,7 @@ function validate(system, calibration) {
   const cur = system.current;
   if (!['ina', 'bms', 'reference'].includes(cur.primarySource))
     fail('current.primarySource harus ina | bms | reference');
-  if (cur.signConvention !== 'discharge_negative')
-    fail('current.signConvention V2 hanya mendukung discharge_negative (konvensi firmware)');
+  if (cur.signConvention !== 'discharge_positive') fail('Polaritas keluaran harus discharge_positive');
   if (!(cur.inaShunt.resistanceOhm > 0)) fail('current.inaShunt.resistanceOhm harus > 0');
   const expectedShunt = cur.inaShunt.ratedVoltageMv / 1000 / cur.inaShunt.ratedCurrentA;
   if (Math.abs(expectedShunt - cur.inaShunt.resistanceOhm) > 1e-9)

@@ -26,7 +26,7 @@ class CsvWriter {
   constructor(config) {
     this.cfg = config;
     this.n = config.derived.cellCount;
-    this.stream = null;
+    this.fd = null;
     this.filePath = null;
     this.rows = 0;
   }
@@ -47,12 +47,10 @@ class CsvWriter {
   }
 
   open(session) {
+    if (this.fd !== null) throw new Error('CSV sesi sebelumnya masih terbuka');
+    if (!/^[A-Za-z0-9._-]+\.csv$/.test(session.fileName)) throw new Error('Nama CSV sesi tidak valid');
     const dir = path.resolve(process.cwd(), this.cfg.logging.logDir);
     fs.mkdirSync(dir, { recursive: true });
-
-    this.filePath = path.join(dir, session.fileName);
-    this.stream = fs.createWriteStream(this.filePath, { flags: 'a' });
-    this.rows = 0;
 
     const m = session.metadata;
     const cal = this.cfg.calibration;
@@ -91,13 +89,37 @@ class CsvWriter {
       cols.join(',')
     ].join('\n');
 
-    this.stream.write(header + '\n');
+    // Jangan menambah baris pada sesi lama, termasuk sisa percobaan start
+    // yang gagal. 'wx' juga menangani dua proses yang memilih nama sama.
+    const stem = session.fileName.slice(0, -4);
+    for (let suffix = 1; ; suffix++) {
+      const name = suffix === 1 ? stem : `${stem}_${suffix}`;
+      if (fs.existsSync(path.resolve(this.cfg.logging.eventDir, `${name}_events.csv`)) ||
+          fs.existsSync(path.resolve(this.cfg.logging.validationDir, `${name}_validation.csv`))) continue;
+      const file = path.join(dir, `${name}.csv`);
+      try {
+        this.fd = fs.openSync(file, 'wx');
+      } catch (err) {
+        if (err.code === 'EEXIST') continue;
+        throw err;
+      }
+      try {
+        this.filePath = file;
+        this.rows = 0;
+        session.fileName = path.basename(file);
+        fs.writeFileSync(this.fd, header + '\n');
+      } catch (err) {
+        this.cancelStart();
+        throw err;
+      }
+      break;
+    }
     log.info('csv', `menulis ke ${session.fileName}`);
     return this.filePath;
   }
 
   write(d, status, elapsedSec) {
-    if (!this.stream) return;
+    if (this.fd === null) throw new Error('CSV sesi belum dibuka');
 
     const cells = d.cells;
     const row = [
@@ -134,14 +156,14 @@ class CsvWriter {
       d.validMask.current
     ];
 
-    this.stream.write(row.join(',') + '\n');
+    fs.writeFileSync(this.fd, row.join(',') + '\n');
     this.rows++;
   }
 
   writeEvents(session, events) {
     const dir = path.resolve(process.cwd(), this.cfg.logging.eventDir);
     fs.mkdirSync(dir, { recursive: true });
-    const file = path.join(dir, session.fileName.replace('.csv', '_events.csv'));
+    const file = path.join(dir, path.basename(session.fileName, '.csv') + '_events.csv');
 
     const lines = [
       'id,t_start,t_end,type,source,parameter,target,actual,unit,threshold,' +
@@ -155,7 +177,7 @@ class CsvWriter {
         `"${(e.note || '').replace(/"/g, "'")}"`
       ].join(','));
     }
-    fs.writeFileSync(file, lines.join('\n') + '\n');
+    fs.writeFileSync(file, lines.join('\n') + '\n', { flag: 'wx' });
     return file;
   }
 
@@ -163,7 +185,7 @@ class CsvWriter {
     if (!records.length) return null;
     const dir = path.resolve(process.cwd(), this.cfg.logging.validationDir);
     fs.mkdirSync(dir, { recursive: true });
-    const file = path.join(dir, session.fileName.replace('.csv', '_validation.csv'));
+    const file = path.join(dir, path.basename(session.fileName, '.csv') + '_validation.csv');
 
     const lines = ['timestamp,v_ina226,v_reference,v_error_pct,' +
                    'i_ina226,i_reference,i_error_pct,note'];
@@ -175,30 +197,30 @@ class CsvWriter {
         `"${(r.note || '').replace(/"/g, "'")}"`
       ].join(','));
     }
-    fs.writeFileSync(file, lines.join('\n') + '\n');
+    fs.writeFileSync(file, lines.join('\n') + '\n', { flag: 'wx' });
     return file;
   }
 
-  /**
-   * stream.end() bersifat asinkron. Tanpa menunggu 'finish', baris terakhir
-   * bisa hilang bila proses langsung keluar (mis. Ctrl+C saat sesi aktif).
-   * Promise-nya disimpan agar shutdown dapat menunggunya.
-   */
+  // Kesalahan I/O diteruskan ke pengelola sesi sebelum sesi dinyatakan selesai.
   close() {
-    if (!this.stream) return null;
-    const p = this.filePath;
-    const stream = this.stream;
-    this.stream = null;
-    this.flushed = new Promise((resolve) => {
-      stream.once('finish', resolve);
-      stream.once('error', resolve);
-      stream.end();
-    });
-    return p;
+    if (this.fd === null) return null;
+    const fd = this.fd;
+    this.fd = null;
+    try {
+      fs.fsyncSync(fd);
+    } finally {
+      fs.closeSync(fd);
+    }
+    return this.filePath;
+  }
+
+  cancelStart() {
+    // Berkas parsial dipertahankan untuk audit.
+    return this.close();
   }
 
   whenFlushed() {
-    return this.flushed || Promise.resolve();
+    return Promise.resolve();
   }
 }
 

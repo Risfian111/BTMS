@@ -21,6 +21,10 @@
 
 const log = require('../util/logger');
 
+function sessionError(code, message) {
+  return Object.assign(new Error(message), { code });
+}
+
 class RealtimeHub {
   constructor(io, ctx) {
     this.io = io;
@@ -34,65 +38,70 @@ class RealtimeHub {
       log.info('socket', `klien terhubung (${socket.id})`);
       socket.emit('snapshot', this.buildSnapshot());
 
-      socket.on('session:start', (payload, ack) => {
+      const action = (event, fn) => socket.on(event, (payload, ack) => {
+        const answer = typeof ack === 'function' ? ack : () => {};
         try {
-          const s = this.ctx.sessions.start(payload, {
-            simulated: this.ctx.getLinkStatus().simulated
-          });
-          this.ctx.protection.resetSession();
-          this.ctx.protection.setExpectedCurrent(s.metadata.currentSetpoint);
-          this.ctx.buffer.clear();
-          this._db('startSession', this.ctx.sessions.getState());
+          answer({ ok: true, ...fn(payload) });
+        } catch (err) {
+          answer({ ok: false, error: err.message, code: err.code });
+        }
+      });
+      action('session:start', (payload) => ({ session: this.startSession(payload) }));
+      const finish = (reason, payload) => {
+        const summary = this.stopSession(reason, payload?.id);
+        return summary.storageErrors.length
+          ? { ok: false, code: 'FINALIZATION_FAILED', error: `Sesi berhenti. Gagal menyimpan ${summary.storageErrors.join(', ')}`, summary }
+          : { summary };
+      };
+      action('session:stop', (payload) => finish('MANUAL', payload));
+      action('session:abort', (payload) => finish('ABORTED', payload));
+      action('session:load-requested', (payload) => {
+        const session = this._active(payload?.id);
+        if (typeof payload?.active !== 'boolean') {
+          throw sessionError('INVALID_LOAD_REQUEST', 'Status permintaan beban harus boolean');
+        }
+        if (session.loadRequested !== payload.active) {
+          this.ctx.protection.setLoadRequested(payload.active);
+          session.loadRequested = payload.active;
+          session.loadTransitions.push({ at: new Date().toISOString(), active: payload.active });
           this.broadcastSession();
-          if (ack) ack({ ok: true, session: this.ctx.sessions.getState() });
-        } catch (err) {
-          if (ack) ack({ ok: false, error: err.message, code: err.code });
         }
+        return { session: this.ctx.sessions.getState() };
       });
 
-      socket.on('session:stop', (_payload, ack) => {
-        try {
-          const summary = this.ctx.sessions.stop(
-            this.ctx.protection.getEvents(),
-            this.ctx.getLinkStatus()
-          );
-          this.ctx.protection.setExpectedCurrent(null);
-          this._db('stopSession', summary, summary.events);
-          this.io.emit('summary', summary);
-          this.broadcastSession();
-          if (ack) ack({ ok: true, summary });
-        } catch (err) {
-          if (ack) ack({ ok: false, error: err.message, code: err.code });
+      action('validation:record', (payload) => {
+        const session = this._active(payload?.id);
+        const t = this.lastTelemetry;
+        const link = this.ctx.getLinkStatus();
+        const staleAfterMs = this.ctx.config.alarms.staleAfterMs;
+        if (!Number.isFinite(t?.tServerMs) || t.tServerMs < session.startedMs ||
+            Date.now() - t.tServerMs > staleAfterMs || link.stale || link.state !== 'ONLINE') {
+          throw sessionError('STALE_VALIDATION', 'Tidak ada sampel terkini dalam sesi');
         }
+        const vIna = t.pack.voltageIna ?? (t.pack.voltageSource === 'ina_pack' ? t.pack.voltage : null);
+        const iIna = t.current?.raw;
+        const vRef = payload?.vRef;
+        const iRef = payload?.iRef;
+        if ((vRef == null && iRef == null) ||
+            (vRef != null && (!Number.isFinite(vRef) || !Number.isFinite(vIna))) ||
+            (iRef != null && (!Number.isFinite(iRef) || !Number.isFinite(iIna)))) {
+          throw sessionError('INVALID_REFERENCE', 'Masukkan pembanding untuk kanal INA226 yang valid');
+        }
+        const entry = this.ctx.sessions.addValidation({
+          vIna, vRef, iIna, iRef, note: typeof payload.note === 'string' ? payload.note : null
+        });
+        this.io.emit('validation', entry);
+        return { entry };
       });
 
-      socket.on('validation:record', (payload, ack) => {
-        try {
-          const t = this.lastTelemetry;
-          const entry = this.ctx.sessions.addValidation({
-            vIna: payload.vIna ?? (t ? t.pack.voltage : null),
-            vRef: payload.vRef,
-            iIna: payload.iIna ?? (t ? t.pack.current : null),
-            iRef: payload.iRef,
-            note: payload.note
-          });
-          this.io.emit('validation', entry);
-          if (ack) ack({ ok: true, entry });
-        } catch (err) {
-          if (ack) ack({ ok: false, error: err.message, code: err.code });
-        }
-      });
-
-      socket.on('event:acknowledge', (id, ack) => {
+      action('event:acknowledge', (id) => {
         const ok = this.ctx.protection.acknowledge(id);
-        if (ok) this._db('acknowledgeEvent', id);
+        if (ok) this.ctx.database?.acknowledgeEvent(id);
         this.io.emit('events', this.ctx.protection.getEvents());
-        if (ack) ack({ ok });
+        return { ok };
       });
 
-      socket.on('chart:full', (_payload, ack) => {
-        if (ack) ack({ ok: true, data: this.ctx.buffer.fullSnapshot() });
-      });
+      action('chart:full', () => ({ data: this.ctx.buffer.fullSnapshot() }));
 
       socket.on('disconnect', () => {
         log.info('socket', `klien terputus (${socket.id})`);
@@ -100,16 +109,87 @@ class RealtimeHub {
     });
   }
 
-  /** Tulis ke database tanpa menggagalkan aksi sesi bila database bermasalah. */
-  _db(method, ...args) {
-    try {
-      this.ctx.database?.[method](...args);
-    } catch (err) {
-      log.error('database', `${method} gagal: ${err.message}`);
+  _active(expectedId) {
+    const session = this.ctx.sessions.active;
+    if (!session) throw sessionError('NO_SESSION', 'Tidak ada sesi aktif');
+    if (expectedId != null && expectedId !== session.id) {
+      throw sessionError('SESSION_CHANGED', 'Sesi sudah berganti. Muat ulang status sesi.');
     }
+    return session;
+  }
+
+  /** Seluruh operasi start bersifat sinkron, sehingga klien lain tidak
+   * dapat menyisipkan start kedua di tengah persiapan sebuah sesi.
+   */
+  startSession(metadata) {
+    const { sessions, database, dataSource, protection, buffer } = this.ctx;
+    if (sessions.active) throw sessionError('SESSION_ACTIVE', 'Sesi lain masih berjalan');
+    const linkStatus = this.ctx.getLinkStatus();
+    const session = sessions.start(metadata, {
+      simulated: this.ctx.source === 'sim' || linkStatus.simulated === true,
+      linkStatus,
+      nextNumber: database?.nextSessionNumber?.()
+    });
+    // Hanya sesudah berhasil membuka CSV. Start yang ditolak tidak
+    // memengaruhi integrator milik sesi lain.
+    try {
+      dataSource?.startSession?.(session);
+      database?.startSession(sessions.getState());
+    } catch (err) {
+      try { dataSource?.stopSession?.(); }
+      finally { sessions.cancelStart(); }
+      throw err;
+    }
+    try {
+      protection.resetSession();
+      protection.setLoadRequested?.(false);
+      buffer.clear();
+    } catch (err) {
+      this.stopSession('ABORTED');
+      throw err;
+    }
+    this.lastTelemetry = null;
+    this.io.emit('events', protection.getEvents());
+    this.broadcastSession();
+    return sessions.getState();
+  }
+
+  /** Satu jalur finalisasi untuk stop, abort dan shutdown. Upayakan
+   * semua media penyimpanan meski sebagian gagal. Jangan ulangi stop.
+   */
+  stopSession(reason = 'MANUAL', expectedId) {
+    this._active(expectedId);
+    const { sessions, database, dataSource, protection } = this.ctx;
+    const events = protection.getEvents();
+    const link = this.ctx.getLinkStatus();
+    let energy;
+    const failures = [];
+    try { energy = dataSource?.stopSession?.(); }
+    catch (err) {
+      failures.push('integrator');
+      log.error('session', `Finalisasi energi gagal (${err.code || 'INTEGRATION'})`);
+    }
+    protection.setLoadRequested?.(false);
+    const summary = sessions.stop(events, link, { reason, energy });
+    summary.storageErrors.push(...failures);
+    try { database?.stopSession(summary, summary.events); }
+    catch (err) {
+      summary.storageErrors.push('database');
+      log.error('database', `Finalisasi ${summary.sessionId} gagal (${err.code || 'IO'})`);
+    }
+    if (summary.storageErrors.length) {
+      this.broadcastNotice(`Sesi ${summary.sessionId} berhenti. Periksa ${summary.storageErrors.join(', ')}.`);
+    }
+    this.io.emit('summary', summary);
+    this.broadcastSession();
+    return summary;
   }
 
   buildSnapshot() {
+    let sessions = [];
+    let indexError = null;
+    try { sessions = this.ctx.sessions.listSessions(); }
+    catch (err) { indexError = err.message; }
     return {
       config: {
         cellCount: this.ctx.config.derived.cellCount,
@@ -122,6 +202,11 @@ class RealtimeHub {
           currentSpreadWarn: this.ctx.config.validation.currentSpreadWarn
         },
         battery: this.ctx.config.battery,
+        load: this.ctx.config.load,
+        current: this.ctx.config.current,
+        integration: this.ctx.config.integration,
+        alarms: this.ctx.config.alarms,
+        session: this.ctx.config.session,
         testPlan: this.ctx.config.testPlan,
         chart: this.ctx.config.chart,
         serial: {
@@ -139,7 +224,8 @@ class RealtimeHub {
       session: this.ctx.sessions.getState(),
       events: this.ctx.protection.getEvents(),
       chart: this.ctx.buffer.liveSnapshot(),
-      sessions: this.ctx.sessions.listSessions()
+      sessions,
+      indexError
     };
   }
 

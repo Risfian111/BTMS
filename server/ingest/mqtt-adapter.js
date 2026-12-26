@@ -174,7 +174,7 @@ class MqttAdapter {
     const dev = this._device(deviceId);
     const cls = this._classify(dev, seq, up, recv);
     const bootId = cls.kind === 'reboot' ? dev.bootId + 1 : dev.bootId;
-    const key = Deduplicator.key(deviceId, bootId, seq, up);
+    const key = Deduplicator.key(deviceId, bootId, seq, up) + (up === null ? '|' + raw : '');
     // millis() ESP32 naik monoton dalam satu boot: (seq, uptime) yang sama
     // persis dengan sampel terakhir adalah snapshot yang sama.
     const sameAsLast = dev.last !== null && cls.kind !== 'reboot' && up !== null &&
@@ -250,7 +250,7 @@ class MqttAdapter {
     const origin = simulated ? 'simulated' : this.origin;
     if (simulated && this.mode === 'replay') warnings.push(makeWarning('simulated_payload'));
 
-    const canConnected = boolOrNull(payload.can_connected);
+    const canConnected = payload.can_bus_off === true ? false : boolOrNull(payload.can_connected);
     const canOk = canConnected !== false;
     if (!canOk) warnings.push(makeWarning('can_disconnected'));
 
@@ -356,7 +356,8 @@ class MqttAdapter {
     const temperatures = [];
     for (let i = 0; i < n; i++) {
       const x = tArr ? finite(tArr[i]) : null;
-      const flag = tValidArr ? tValidArr[i] === true : ntcMask !== null && (ntcMask & (1 << i)) !== 0;
+      const inMask = ntcMask !== null && (ntcMask & (1 << i)) !== 0;
+      const flag = tValidArr ? tValidArr[i] === true && (payload.ntc_valid_mask == null || inMask) : inMask;
       let value = null;
       if (flag && canOk && x !== null) {
         if (inRange(x, this.tempRange)) value = x;

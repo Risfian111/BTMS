@@ -38,7 +38,11 @@ const { TelemetryDatabase } = require('./storage/database');
 const { createApiRouter } = require('./routes/api');
 const { createFilesRouter } = require('./routes/files');
 
-let config = configLoader.get();
+const { runtime } = require('./runtime');
+const { SessionEnergy } = require('./domain/session-energy');
+let { config, source, dbPath, mqtt } = runtime(configLoader.get());
+const useSimulator = source === 'sim';
+let storageError = null;
 
 // -- Pipeline -----------------------------------------------------------------
 let validator = new Validator(config);
@@ -46,27 +50,16 @@ let deriver = new Deriver(config);
 let protection = new ProtectionEngine(config);
 const buffer = new SampleBuffer(config);
 const sessions = new SessionManager(config);
-const database = new TelemetryDatabase(process.env.BTMS_DB_PATH || config.database.path);
+const database = new TelemetryDatabase(dbPath);
 const serverPort = Number(process.env.PORT) || config.server.port;
 
 // -- Sumber data --------------------------------------------------------------
-const useSimulator = process.env.SIM === '1';
-const source = useSimulator ? 'sim' : (process.env.BTMS_SOURCE || 'mqtt').toLowerCase();
-const mqttConfig = {
-  ...config,
-  mqtt: {
-    ...config.mqtt,
-    url: process.env.MQTT_URL || config.mqtt.url,
-    topic: process.env.MQTT_TOPIC || config.mqtt.topic,
-    username: process.env.MQTT_USERNAME || '',
-    password: process.env.MQTT_PASSWORD || ''
-  }
-};
-const mqttAdapter = source === 'mqtt' ? new MqttTelemetryAdapter(config) : null;
+let mqttAdapter = source === 'mqtt' ? new MqttTelemetryAdapter(config) : null;
+let energy = mqttAdapter || new SessionEnergy(config);
 const link = source === 'sim'
   ? new SerialSimulator(config, { current: Number(process.env.SIM_CURRENT) || 8.8,
                                   startDod: Number(process.env.SIM_START_DOD) || 0 })
-  : source === 'mqtt' ? new MqttLink(mqttConfig) : new SerialLink(config);
+  : source === 'mqtt' ? new MqttLink({mqtt}) : new SerialLink(config);
 
 // -- Konteks bersama ----------------------------------------------------------
 const ctx = {
@@ -75,12 +68,22 @@ const ctx = {
   sessions,
   database,
   protection,
-  dataSource: mqttAdapter,
+  get dataSource() { return energy; },
   source,
   get validator() { return validator; },
-  getLinkStatus: () => link.getStatus(),
+  getLinkStatus() {
+    const info = link.getStatus();
+    const input = mqttAdapter?.getStats();
+    return { ...info, database: storageError ? 'ERROR' : 'ONLINE', ...(input && {
+      lostPackets:input.lostPackets, duplicates:input.duplicates, malformed:input.rejected,
+      dropped:input.dropped, outOfOrder:input.outOfOrder, reboots:input.reboots
+    }) };
+  },
   applyConfig(fresh) {
-    config = fresh;
+    config = runtime(fresh).config;
+    sessions.cfg = sessions.csv.cfg = sessions.summary.cfg = config;
+    mqttAdapter = source === 'mqtt' ? new MqttTelemetryAdapter(config) : null;
+    energy = mqttAdapter || new SessionEnergy(config);
     validator = new Validator(fresh);
     deriver = new Deriver(fresh);
     protection = new ProtectionEngine(fresh);
@@ -93,6 +96,7 @@ const auth = createAuth();
 const app = express();
 app.use(auth.middleware);
 app.use(express.json());
+app.get('/vendor/chart.umd.js', (req, res) => res.sendFile(path.join(__dirname, '../node_modules/chart.js/dist/chart.umd.js')));
 app.use(express.static(path.join(__dirname, '..', 'public')));
 app.use('/api', createApiRouter(ctx));
 app.use('/api/files', createFilesRouter(config));
@@ -130,9 +134,9 @@ try {
 }
 
 function onFrame(payload, receivedAt) {
-  let raw;
+  let parsed;
   try {
-    raw = parseFrame(payload, config.derived.cellCount);
+    parsed = parseFrame(payload, config.derived.cellCount);
   } catch (err) {
     if (err instanceof ParseError) {
       log.warn('pipeline', `frame ditolak: ${err.reason}`);
@@ -141,99 +145,86 @@ function onFrame(payload, receivedAt) {
     throw err;
   }
 
-  link.noteSequence(raw.seq);
+  link.noteSequence(parsed.seq);
 
-  const validated = validator.validate(raw, receivedAt);
+  const validated = validator.validate(parsed, receivedAt);
   const derived = deriver.derive(validated);
-  const status = protection.evaluate(derived);
   const telemetry = {
-    ...derived,
-    source: source === 'sim' ? 'simulator' : 'serial',
-    deviceId: source === 'sim' ? 'simulator' : null
+    ...derived, source: useSimulator ? 'simulator' : 'serial',
+    deviceId: useSimulator ? 'simulator' : null
   };
-  const sessionState = sessions.getState();
+  // Jalur serial lama mengukur discharge negatif.
+  const raw = derived.pack.current;
+  const selected = raw == null ? null : -raw;
+  const bms = derived.bms.current == null ? null : -derived.bms.current;
+  telemetry.current = {raw, selected, bms, signedBms:derived.bms.current, compensated:null, method:'SERIAL_LEGACY',
+    direction:selected == null ? 'UNKNOWN' : selected > 0 ? 'DISCHARGING' : selected < 0 ? 'CHARGING' : 'IDLE',
+    cRate:selected == null ? null : Math.abs(selected)/config.battery.effectiveCapacityAh};
+  telemetry.energy = energy.update(receivedAt, {raw:selected,selected,bms}, derived.pack.voltage, null, 'SERIAL_LEGACY');
+  Object.assign(telemetry.pack, {current:selected, power:selected !== null && derived.pack.voltage !== null ? selected * derived.pack.voltage : null,
+    ahSession:telemetry.energy?.ahDischarge ?? null, whSession:telemetry.energy?.whDischarge ?? null,
+    socIndicative:derived.bms.soc ?? null});
+  accept(payload, telemetry);
+}
+
+function accept(payload, telemetry) {
+  const status = protection.evaluate(telemetry);
+  const sessionId = sessions.active?.id ?? null;
   try {
-    database.recordTelemetry(
-      payload,
-      telemetry,
-      sessionState.active ? sessionState.id : null,
-      status
-    );
+    database.recordTelemetry(payload, telemetry, sessionId, status);
+    storageError = null;
   } catch (err) {
-    log.error('database', `gagal menyimpan telemetry ${telemetry.source}: ${err.message}`);
+    storageError = err.code || 'STORAGE';
+    log.error('database', 'gagal menyimpan telemetri', storageError);
+    hub.broadcastNotice('Gagal menyimpan sampel SQLite. Periksa media penyimpanan.');
   }
-
   buffer.push(telemetry);
-  sessions.record(telemetry, status);
-
+  try { sessions.record(telemetry, status); }
+  catch (err) {
+    storageError = 'CSV';
+    log.error('csv', 'gagal menyimpan sampel', err.code);
+    hub.broadcastNotice('Gagal menyimpan sampel CSV.');
+  }
   if (status.newEvents.length || status.closedEvents.length) {
     persistEvents(status, telemetry);
     hub.broadcastEvents(status.newEvents, status.closedEvents);
-    for (const e of status.newEvents) {
-      log.warn('protect', `${e.type} ${e.parameter} @ ${e.target} = ` +
-                          `${e.actual}${e.unit} (batas ${e.threshold})`);
-    }
   }
-
-  hub.broadcastTelemetry({
-    ...telemetry,
-    status,
-    link: link.getStatus(),
-    session: sessions.getState()
-  });
-
+  hub.broadcastTelemetry({ ...telemetry, status, link:ctx.getLinkStatus(), session:sessions.getState() });
   processed++;
 }
 
 link.on('frame', onFrame);
-link.on('state', (status) => hub.broadcastLink(status));
-link.on('stale', () => hub.broadcastLink(link.getStatus()));
-link.on('notice', (msg) => hub.broadcastNotice(msg));
-link.on('frameError', (e) => log.debug('serial', `frame rusak: ${e.reason}`));
-
+link.on('state', status => {
+  if (status.state !== 'ONLINE') {
+    energy.markBreak();
+    protection.interrupt?.();
+  }
+  hub.broadcastLink(ctx.getLinkStatus());
+});
+link.on('stale', () => { energy.markBreak(); hub.broadcastLink(ctx.getLinkStatus()); });
+link.on('notice', msg => hub.broadcastNotice(msg));
+link.on('frameError', () => energy.markBreak());
 if (source === 'mqtt') {
   link.on('message', (payload, receivedAt) => {
-    let telemetry;
     try {
-      telemetry = mqttAdapter.adapt(payload, receivedAt);
+      const telemetry = mqttAdapter.adapt(payload, receivedAt);
+      if (!telemetry) return;
+      link.noteSequence(telemetry.seq);
+      accept(payload, telemetry);
     } catch (err) {
-      if (err instanceof MqttTelemetryError) {
-        log.warn('mqtt', `telemetry ditolak: ${err.message}`);
-        return;
-      }
-      throw err;
+      if (!(err instanceof MqttTelemetryError)) throw err;
+      log.warn('mqtt', err.code);
     }
-
-    link.noteSequence(telemetry.seq);
-    const status = protection.evaluate(telemetry);
-    const sessionId = sessions.getState().active ? sessions.getState().id : null;
-    try {
-      database.recordTelemetry(payload, telemetry, sessionId, status);
-    } catch (err) {
-      log.error('database', `gagal menyimpan telemetry: ${err.message}`);
-    }
-    buffer.push(telemetry);
-    sessions.record(telemetry, status);
-    if (status.newEvents.length || status.closedEvents.length) {
-      persistEvents(status, telemetry);
-      hub.broadcastEvents(status.newEvents, status.closedEvents);
-      for (const event of status.newEvents) {
-        log.warn('protect', `${event.type} ${event.parameter} @ ${event.target} = ` +
-                            `${event.actual}${event.unit} (batas ${event.threshold})`);
-      }
-    }
-    hub.broadcastTelemetry({
-      ...telemetry,
-      status,
-      link: link.getStatus(),
-      session: sessions.getState()
-    });
   });
 }
 
 // Status link disiarkan berkala agar indikator rate tetap hidup
 // walau tidak ada perubahan state.
-setInterval(() => hub.broadcastLink(link.getStatus()), 2000);
+setInterval(() => {
+  const status = ctx.getLinkStatus();
+  if (status.stale) { energy.markBreak(); protection.interrupt?.(); }
+  hub.broadcastLink(status);
+}, 1000);
 
 // -- Boot ---------------------------------------------------------------------
 server.listen(serverPort, config.server.host, async () => {
@@ -260,14 +251,7 @@ async function shutdown(signal) {
   log.info('server', `${signal} diterima, menutup`);
   try {
     if (sessions.getState().active) {
-      const summary = sessions.stop(protection.getEvents(), link.getStatus());
-      if (mqttAdapter) mqttAdapter.stopSession();
-      try {
-        database.stopSession(summary, summary.events);
-      } catch (err) {
-        log.error('database', `gagal menutup sesi database: ${err.message}`);
-      }
-      // Menunggu flush, kalau tidak baris terakhir CSV bisa hilang.
+      hub.stopSession('SHUTDOWN');
       await sessions.whenFlushed();
       log.info('server', 'sesi aktif ditutup dan CSV disimpan');
     }

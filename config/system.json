@@ -4,8 +4,8 @@
     "student": "Cahyo Okto Risfian",
     "nrp": "2042231044",
     "department": "Teknik Instrumentasi FV-ITS",
-    "serverVersion": "2.0.0",
-    "processingVersion": "2.0.0",
+    "serverVersion": "2.1.0",
+    "processingVersion": "2.1.0",
     "schemaVersion": 3,
     "expectedFirmware": {
       "mega": "BTMS_Mega_6NTC_CAN_Stable (REV2)",
@@ -66,13 +66,14 @@
     ],
     "invalidSamplesBeforeFallback": 3,
     "validSamplesBeforeReturn": 5,
-    "signConvention": "discharge_negative",
+    "signConvention": "discharge_positive",
     "inaShunt": {
       "ratedCurrentA": 100,
       "ratedVoltageMv": 75,
       "resistanceOhm": 0.00075
     },
-    "comparisonMinCurrentA": 1
+    "comparisonMinCurrentA": 1,
+    "legacyPackKind": "RAW"
   },
   "integration": {
     "method": "trapezoid",
@@ -188,7 +189,7 @@
     "idPrefix": "S",
     "idDigits": 2,
     "defaultCellSpacingMm": 19,
-    "autoResumeOnRestart": true,
+    "autoResumeOnRestart": false,
     "stopReasons": [
       {
         "code": "COMPLETED",

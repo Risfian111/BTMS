@@ -47,7 +47,7 @@ async function main() {
       ...process.env,
       SIM: '1',
       PORT: String(port),
-      BTMS_DB_PATH: databasePath
+      BTMS_SIM_DB_PATH: databasePath, BTMS_DATA_DIR: dir
     },
     stdio: 'ignore'
   });

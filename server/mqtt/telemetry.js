@@ -1,245 +1,116 @@
 'use strict';
 
-class MqttTelemetryError extends Error {
-  constructor(message) {
-    super(message);
-    this.name = 'MqttTelemetryError';
-  }
+const { MqttAdapter, MqttTelemetryError } = require('../ingest/mqtt-adapter');
+const { SessionEnergy } = require('../domain/session-energy');
+const { measurement } = require('../domain/measurement');
+
+function stats(cells, key) {
+  const valid = cells.filter(c => Number.isFinite(c[key]));
+  const values = valid.map(c => c[key]);
+  const min = valid.length ? Math.min(...values) : null;
+  const max = valid.length ? Math.max(...values) : null;
+  const avg = valid.length ? values.reduce((a,b) => a+b, 0) / valid.length : null;
+  return { min, max, avg, delta: valid.length > 1 ? +((max - min).toFixed(6)) : null,
+    minIndex: valid.find(c => c[key] === min)?.index ?? null,
+    maxIndex: valid.find(c => c[key] === max)?.index ?? null,
+    std: valid.length ? Math.sqrt(values.reduce((sum,v) => sum+(v-avg)**2,0)/valid.length) : null };
 }
 
-function finite(value) {
-  return typeof value === 'number' && Number.isFinite(value) ? value : null;
-}
-
-function round(value, decimals) {
-  if (value === null) return null;
-  const scale = 10 ** decimals;
-  return Math.round(value * scale) / scale;
-}
-
-class MqttTelemetryAdapter {
+class MqttTelemetryAdapter extends SessionEnergy {
   constructor(config) {
-    this.cfg = config;
-    this.cellCount = config.derived.cellCount;
-    this.sessionActive = false;
-    this.sessionAh = 0;
-    this.sessionWh = 0;
-    this.lastIntegrationMs = null;
+    super(config);
+    this.input = new MqttAdapter({ config });
+    this.last = null;
+    this.dropped = 0;
   }
 
-  startSession() {
-    this.sessionAh = 0;
-    this.sessionWh = 0;
-    this.lastIntegrationMs = null;
-    this.sessionActive = true;
+  startSession(session) {
+    super.startSession(session);
+    this.device = undefined;
   }
 
-  stopSession() {
-    this.sessionActive = false;
-  }
+  getStats() { return { ...this.input.getStats(), dropped: this.dropped }; }
 
   adapt(input, receivedAt = Date.now()) {
-    let payload = input;
-    try {
-      if (Buffer.isBuffer(input)) payload = input.toString('utf8');
-      if (typeof payload === 'string') payload = JSON.parse(payload);
-    } catch (error) {
-      throw new MqttTelemetryError(`invalid_json: ${error.message}`);
-    }
-
-    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
-      throw new MqttTelemetryError('payload_must_be_an_object');
-    }
-
-    const sequence = payload.seq ?? payload.sequence;
-    const cellVoltages = payload.cell_voltages ?? payload.cell_voltage;
-    const temperatures = payload.temperatures_c;
-    const temperatureValidity = payload.temperature_valid;
-    const uptimeMs = payload.uptime_ms;
-    const cellsAreValid = payload.cell_voltage_valid ?? payload.valid_voltage;
-    const legacyInaIsValid = payload.ina_valid ?? payload.valid_ina;
-    const inaPackIsValid = payload.ina_pack_valid ?? legacyInaIsValid;
-    const inaShuntIsValid = payload.ina_shunt_valid ?? legacyInaIsValid;
-    const bmsCurrentIsValid = payload.bms_current_valid ?? payload.valid_bms_current;
-    const alarmIsValid = payload.alarm_valid;
-    const rawAlarmBits = finite(payload.alarm_bits);
-    const canConnected = payload.can_connected !== false;
-
-    if (!Array.isArray(cellVoltages) || cellVoltages.length !== this.cellCount) {
-      throw new MqttTelemetryError(`cell_voltage_must_contain_${this.cellCount}_values`);
-    }
-    if (temperatures !== undefined &&
-        (!Array.isArray(temperatures) || temperatures.length !== this.cellCount)) {
-      throw new MqttTelemetryError(`temperature_must_contain_${this.cellCount}_values`);
-    }
-    if (temperatureValidity !== undefined &&
-        (!Array.isArray(temperatureValidity) || temperatureValidity.length !== this.cellCount)) {
-      throw new MqttTelemetryError(`temperature_valid_must_contain_${this.cellCount}_values`);
-    }
-
-    const seq = finite(sequence);
-    if (!Number.isInteger(seq) || seq < 0 || seq > 255) {
-      throw new MqttTelemetryError('sequence_must_be_uint8');
-    }
-
-    const voltageIsValid = cellsAreValid === true && canConnected;
-    const rawNtcMask = finite(payload.ntc_valid_mask);
-    const ntcMaskIsValid = Number.isInteger(rawNtcMask) &&
-      rawNtcMask >= 0 && rawNtcMask < (1 << this.cellCount);
-    const cells = cellVoltages.map((value, index) => {
-      const measured = finite(value);
-      const valid = voltageIsValid && measured !== null &&
-        measured >= this.cfg.validation.cellVoltage.min &&
-        measured <= this.cfg.validation.cellVoltage.max;
-      const measuredTemperature = finite(temperatures?.[index]);
-      const tempFlag = Array.isArray(temperatureValidity)
-        ? temperatureValidity[index] === true
-        : ntcMaskIsValid && (rawNtcMask & (1 << index)) !== 0;
-      const tempValid = tempFlag && canConnected && measuredTemperature !== null &&
-        measuredTemperature >= this.cfg.validation.temperature.min &&
-        measuredTemperature <= this.cfg.validation.temperature.max;
-      return {
-        index: index + 1,
-        voltage: valid ? round(measured, 4) : null,
-        voltageValid: valid,
-        nodeVoltage: null,
-        temperature: tempValid ? round(measuredTemperature, 2) : null,
-        temperatureValid: tempValid,
-        channelCurrent: null,
-        bmsVoltage: null,
-        bmsDeviation: null
-      };
-    });
-
-    const validCellVoltages = cells.filter((cell) => cell.voltageValid)
-      .map((cell) => cell.voltage);
-    const cellMin = validCellVoltages.length ? Math.min(...validCellVoltages) : null;
-    const cellMax = validCellVoltages.length ? Math.max(...validCellVoltages) : null;
-    const rawPackVoltage = inaPackIsValid === true && canConnected
-      ? finite(payload.pack_voltage_v ?? payload.pack_voltage_V) : null;
-    const packVoltageMin = this.cfg.validation.cellVoltage.min * this.cellCount;
-    const packVoltageMax = this.cfg.validation.cellVoltage.max * this.cellCount;
-    const inaPackVoltageValid = rawPackVoltage !== null &&
-      rawPackVoltage >= packVoltageMin && rawPackVoltage <= packVoltageMax;
-    const cellVoltageSum = cells.every((cell) => cell.voltageValid)
-      ? round(cells.reduce((sum, cell) => sum + cell.voltage, 0), 4) : null;
-    const packVoltage = inaPackVoltageValid ? rawPackVoltage : cellVoltageSum;
-    const packVoltageSource = inaPackVoltageValid ? 'ina_pack'
-      : cellVoltageSum !== null ? 'cell_sum' : null;
-    const current = inaPackIsValid === true && canConnected
-      ? finite(payload.pack_current_a ?? payload.pack_current_A) : null;
-    const power = inaPackIsValid === true && canConnected
-      ? finite(payload.pack_power_w ?? payload.pack_power_W) : null;
-    const shuntVoltage = inaShuntIsValid === true && canConnected
-      ? finite(payload.shunt_voltage_mv ?? payload.shuntVoltage_mV) : null;
-    const bmsCurrent = bmsCurrentIsValid === true && canConnected
-      ? finite(payload.bms_current_a ?? payload.bms_current_A) : null;
-
-    if (this.sessionActive && this.lastIntegrationMs !== null) {
-      const dtHour = Math.max(0, receivedAt - this.lastIntegrationMs) / 3600000;
-      if (current !== null &&
-          Math.abs(current) >= this.cfg.protection.tripCurrentDeadband) {
-        this.sessionAh += Math.abs(current) * dtHour;
-        if (power !== null) this.sessionWh += Math.abs(power) * dtHour;
+    const result = this.input.ingest(input, receivedAt);
+    if (result.rejected || result.duplicate) {
+      this.reject();
+      const r = result.rejected;
+      if (r) {
+        this.markBreak();
+        throw new MqttTelemetryError(r.code, 'Payload MQTT ditolak (' + r.code + ')');
       }
+      return null;
     }
-    if (this.sessionActive) this.lastIntegrationMs = receivedAt;
-
-    const socIndicative = Math.max(0, Math.min(100,
-      100 - (this.sessionAh / this.cfg.battery.capacityAh) * 100));
-    const alarmBits = Number.isInteger(rawAlarmBits) && rawAlarmBits >= 0 && rawAlarmBits <= 0xFFFFFFFF
-      ? rawAlarmBits >>> 0 : null;
-    const alarmValid = alarmIsValid === true && alarmBits !== null;
-    const bmsOnline = bmsCurrent !== null || (alarmValid && canConnected);
-    const warnings = [];
-    if (!canConnected) {
-      warnings.push({
-        code: 'can_disconnected',
-        message: 'CAN ESP32 tidak terhubung; nilai sampel ditandai tidak valid.'
-      });
+    const s = result.sample;
+    const p = JSON.parse(s.raw);
+    const cfg = this.config;
+    const key = s.deviceId ?? '';
+    const prev = this.last?.deviceId === s.deviceId ? this.last : null;
+    const stamp = p.measurement_timestamp;
+    const measured = stamp == null ? s.tMs : typeof stamp === 'number' ? stamp : Date.parse(stamp);
+    const stale = !Number.isFinite(measured) || Math.abs(receivedAt - measured) > cfg.mqtt.staleAfterMs;
+    const backwards = prev && (receivedAt <= prev.receivedMs || measured <= prev.measured ||
+      (!s.deviceRebooted && s.uptimeMs !== null && s.uptimeMs === prev.uptimeMs));
+    if (s.flags.outOfOrder || backwards || stale ||
+        (this.channels && this.device !== undefined && key !== this.device)) {
+      this.dropped++;
+      this.reject();
+      if (stale) this.markBreak();
+      return null;
     }
-    if (packVoltageSource === 'cell_sum') {
-      warnings.push({
-        code: 'pack_voltage_from_cell_sum',
-        message: 'Tegangan INA pack tidak valid; tegangan pack ditampilkan dari jumlah tegangan sel.'
-      });
-    }
-    const validTemperatures = cells.filter((cell) => cell.temperatureValid);
-    const minTemperature = validTemperatures.reduce((min, cell) =>
-      min === null || cell.temperature < min.temperature ? cell : min, null);
-    const maxTemperature = validTemperatures.reduce((max, cell) =>
-      max === null || cell.temperature > max.temperature ? cell : max, null);
-    const temperatureAverage = validTemperatures.length
-      ? validTemperatures.reduce((sum, cell) => sum + cell.temperature, 0) / validTemperatures.length
-      : null;
-    const validTemperatureMask = cells.reduce((mask, cell, index) =>
-      cell.temperatureValid ? mask | (1 << index) : mask, 0);
-
-    return {
-      source: 'mqtt',
-      deviceId: typeof payload.device_id === 'string' ? payload.device_id : null,
-      sourceProtocol: typeof payload.source === 'string' ? payload.source : null,
-      canConnected,
-      alarmBits: alarmIsValid === true ? alarmBits : null,
-      alarmValid: alarmIsValid === true && alarmBits !== null,
-      seq,
-      tArduino: finite(uptimeMs),
-      tServerMs: receivedAt,
-      cells,
-      pack: {
-        voltage: packVoltage,
-        voltageSource: packVoltageSource,
-        current: current === null ? null : round(current, 3),
-        currentSpread: null,
-        power: power === null ? null : round(power, 2),
-        shuntVoltageMv: shuntVoltage === null ? null : round(shuntVoltage, 4),
-        shuntValid: shuntVoltage !== null,
-        inaPackValid: inaPackVoltageValid && current !== null && power !== null,
-        ahSession: round(this.sessionAh, 4),
-        whSession: round(this.sessionWh, 3),
-        ahArduino: null,
-        whArduino: null,
-        ahDeviationPct: null,
-        socIndicative: this.sessionActive ? round(socIndicative, 1) : null,
-        valid: inaPackVoltageValid && current !== null
+    if (this.channels) this.device = key;
+    if (!prev || s.deviceRebooted || receivedAt - prev.receivedMs > cfg.integration.maxGapMs ||
+        s.warnings.some(w => w.code === 'seq_discontinuity')) this.markBreak();
+    this.last = { deviceId: s.deviceId, measured, receivedMs: receivedAt, uptimeMs: s.uptimeMs };
+    const { voltageIna, cellSumBms } = s.pack;
+    const voltage = voltageIna ?? cellSumBms;
+    const voltageSource = voltageIna !== null ? 'ina_pack' : voltage !== null ? 'cell_sum' : null;
+    if (voltageSource === 'cell_sum') s.warnings.push({ code:'pack_voltage_from_cell_sum', message:'Tegangan pack memakai jumlah sel JK.' });
+    const current = measurement(s, p, cfg);
+    const cells = s.cells.map((c,i) => ({
+      index:c.index, voltage:c.voltage, voltageValid:c.valid, nodeVoltage:null,
+      temperature:s.temperatures[i].value, temperatureValid:s.temperatures[i].valid,
+      temperatureRaw: Number.isFinite(p.temperatures_c?.[i]) ? p.temperatures_c[i] : null,
+      channelCurrent:null, bmsVoltage:c.voltage, bmsDeviation:null
+    }));
+    const v = stats(cells, 'voltage');
+    const temp = stats(cells, 'temperature');
+    const mask = key => cells.reduce((m,c,i) => c[key] ? m | (1<<i) : m, 0);
+    const { raw, compensated, bms, selected, method } = current;
+    const energy = this.update(measured, current, voltageIna, cellSumBms, method);
+    const start = this.metadata?.initialSocPct;
+    const soc = Number.isFinite(start) && energy?.ahNet != null
+      ? Math.max(0, Math.min(100, start - 100 * energy.ahNet / cfg.battery.effectiveCapacityAh)) : null;
+    const data = {
+      source:'mqtt', deviceId:s.deviceId, sourceProtocol:s.sourceProtocol, seq:s.seq, bootId:s.bootId,
+      firmwareVersion:typeof p.firmware_version === 'string' ? p.firmware_version : null,
+      schemaVersion:p.schema_version ?? 1, tArduino:s.uptimeMs, tServerMs:receivedAt, measurementMs:measured,
+      canConnected:s.canConnected, canBusOff:p.can_bus_off === true ? true : p.can_bus_off === false ? false : null,
+      alarmBits:s.bms.alarmBits, alarmValid:s.bms.alarmValid, warnings:s.warnings,
+      flags:s.flags, cells, current, energy,
+      pack:{
+        voltage, voltageSource, voltageIna, cellSumBms, current:selected, currentSpread:null,
+        deltaV:voltageIna !== null && cellSumBms !== null ? Math.abs(voltageIna-cellSumBms) : null,
+        power: voltageIna !== null && selected !== null ? voltageIna * selected : null,
+        shuntVoltageMv:s.pack.shuntMv, shuntValid:s.pack.shuntMv !== null,
+        inaPackValid:voltageIna !== null && raw !== null, valid:voltageIna !== null && selected !== null,
+        ahSession:energy?.ahDischarge ?? null, whSession:energy?.whDischarge ?? null,
+        ahArduino:null, whArduino:null, ahDeviationPct:null, socIndicative:soc
       },
-      voltage: {
-        min: cellMin,
-        minCell: cellMin === null ? null : cells.find((cell) => cell.voltage === cellMin).index,
-        max: cellMax,
-        maxCell: cellMax === null ? null : cells.find((cell) => cell.voltage === cellMax).index,
-        delta: cellMin === null || cellMax === null ? null : round(cellMax - cellMin, 4),
-        deltaUncertainty: round(this.cfg.derived.deltaVUncertainty, 4),
-        cellUncertainty: round(this.cfg.derived.cellVoltageUncertainty, 4)
-      },
-      temp: {
-        min: minTemperature ? minTemperature.temperature : null,
-        minSensor: minTemperature ? minTemperature.index : null,
-        max: maxTemperature ? maxTemperature.temperature : null,
-        maxSensor: maxTemperature ? maxTemperature.index : null,
-        avg: round(temperatureAverage, 2)
-      },
-      bms: {
-        online: bmsOnline,
-        soc: null,
-        current: bmsCurrent === null ? null : round(bmsCurrent, 2),
-        tmin: null,
-        tmax: null,
-        statusBits: null,
-        alarmBits: alarmValid ? alarmBits : null,
-        alarmValid,
-        maxDeviationV: null
-      },
-      arduinoAlarms: { ov: null, uv: null, oc: null, ot: null },
-      validMask: {
-        node: 0,
-        temp: validTemperatureMask,
-        current: 0
-      },
-      loopTimeMs: null,
-      warnings
+      voltage:{...v, minCell:v.minIndex, maxCell:v.maxIndex, deltaUncertainty:null, cellUncertainty:null},
+      temp:{...temp, minSensor:temp.minIndex, maxSensor:temp.maxIndex},
+      bms:{ online:bms !== null || s.bms.alarmValid || cellSumBms !== null, current:current.signedBms,
+        alarmValid:s.bms.alarmValid, alarmBits:s.bms.alarmBits, soc:s.bms.socPct, statusBits:null,
+        tripConfirmed:p.bms_trip_confirmed === true && p.bms_trip_valid === true && s.canConnected === true,
+        maxDeviationV:null, tmin:null, tmax:null },
+      arduinoAlarms:{ov:null,uv:null,oc:null,ot:null}, loopTimeMs:null,
+      validMask:{ node:0, cell:mask('voltageValid'), temp:mask('temperatureValid'),
+        current:(raw !== null ? 1:0) | (bms !== null ? 2:0) | (compensated !== null ? 4:0) }
     };
+    // Teks asli hanya untuk penulis CSV. Jangan sebarkan payload broker melalui Socket.IO.
+    Object.defineProperty(data, 'rawPayload', {value:s.raw});
+    return data;
   }
 }
-
-module.exports = { MqttTelemetryAdapter, MqttTelemetryError };
+module.exports = { MqttTelemetryAdapter, MqttTelemetryError, stats };

@@ -55,9 +55,9 @@ assert.equal(sample.alarmBits, 5);
 assert.equal(sample.bms.alarmBits, 5);
 assert.equal(sample.bms.statusBits, null);
 assert.equal(sample.voltage.delta, 0.03);
-assert.equal(adapter.adapt({ ...payload, alarm_bits: 0x100000000 }, 1000).alarmValid, false);
+assert.equal(new MqttTelemetryAdapter(config).adapt({ ...payload, alarm_bits: 0x100000000 }, 1000).alarmValid, false);
 
-const packInvalid = adapter.adapt({ ...payload, ina_pack_valid: false }, 1100);
+const packInvalid = new MqttTelemetryAdapter(config).adapt({ ...payload, ina_pack_valid: false }, 1100);
 assert.equal(packInvalid.pack.voltage, 19.83);
 assert.equal(packInvalid.pack.voltageSource, 'cell_sum');
 assert.equal(packInvalid.pack.current, null);
@@ -65,34 +65,34 @@ assert.equal(packInvalid.pack.valid, false);
 assert.equal(packInvalid.pack.shuntVoltageMv, 2.4);
 assert.equal(packInvalid.pack.shuntValid, true);
 
-const packZero = adapter.adapt({ ...payload, pack_voltage_v: 0 }, 1150);
+const packZero = new MqttTelemetryAdapter(config).adapt({ ...payload, pack_voltage_v: 0 }, 1150);
 assert.equal(packZero.pack.voltage, 19.83);
 assert.equal(packZero.pack.voltageSource, 'cell_sum');
 
-const shuntInvalid = adapter.adapt({ ...payload, ina_shunt_valid: false }, 1200);
+const shuntInvalid = new MqttTelemetryAdapter(config).adapt({ ...payload, ina_shunt_valid: false }, 1200);
 assert.equal(shuntInvalid.pack.voltage, 19.83);
 assert.equal(shuntInvalid.pack.shuntVoltageMv, null);
 assert.equal(shuntInvalid.pack.shuntValid, false);
 
 adapter.startSession();
-adapter.adapt(payload, 1000);
-const integrated = adapter.adapt(payload, 4600);
+adapter.adapt({ ...payload, seq:8, uptime_ms:2000 }, 2000);
+const integrated = adapter.adapt({ ...payload, seq:12, uptime_ms:5600 }, 5600);
 assert.equal(integrated.pack.ahSession, 0.0088);
-assert.equal(integrated.pack.whSession, 0.174);
-assert.equal(integrated.pack.socIndicative, 100);
+assert.ok(Math.abs(integrated.pack.whSession - 19.83*8.8/1000) < 1e-10);
+assert.equal(integrated.pack.socIndicative, null);
 
-const invalid = adapter.adapt({ ...payload, cell_voltage_valid: false }, 5600);
+const invalid = new MqttTelemetryAdapter(config).adapt({ ...payload, cell_voltage_valid: false }, 5600);
 assert.equal(invalid.cells.every((cell) => !cell.voltageValid), true);
 assert.equal(invalid.voltage.min, null);
 
-const disconnected = adapter.adapt({ ...payload, can_connected: false }, 6600);
+const disconnected = new MqttTelemetryAdapter(config).adapt({ ...payload, can_connected: false }, 6600);
 assert.equal(disconnected.canConnected, false);
 assert.equal(disconnected.pack.valid, false);
 assert.equal(disconnected.cells.every((cell) => !cell.voltageValid), true);
 assert.equal(disconnected.cells.every((cell) => !cell.temperatureValid), true);
 assert.equal(disconnected.warnings[0].code, 'can_disconnected');
 
-const legacy = adapter.adapt({
+const legacy = new MqttTelemetryAdapter(config).adapt({
   device_id: 'battery_6s',
   uptime_ms: 1000,
   sequence: 8,
@@ -108,9 +108,9 @@ const legacy = adapter.adapt({
 assert.equal(legacy.seq, 8);
 assert.equal(legacy.pack.voltage, 19.83);
 
-assert.throws(() => adapter.adapt({ ...payload, cell_voltages: [3.3] }), MqttTelemetryError);
-assert.throws(() => adapter.adapt({ ...payload, temperatures_c: [25] }), MqttTelemetryError);
-assert.throws(() => adapter.adapt({ ...payload, seq: 256 }), MqttTelemetryError);
+assert.throws(() => new MqttTelemetryAdapter(config).adapt({ ...payload, cell_voltages: [3.3] }), MqttTelemetryError);
+assert.throws(() => new MqttTelemetryAdapter(config).adapt({ ...payload, temperatures_c: [25] }), MqttTelemetryError);
+assert.throws(() => new MqttTelemetryAdapter(config).adapt({ ...payload, seq: 256 }), MqttTelemetryError);
 
 const { ProtectionEngine } = require('../server/pipeline/protect');
 const protection = new ProtectionEngine(config);

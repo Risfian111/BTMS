@@ -42,6 +42,7 @@ class MqttLink extends EventEmitter {
     this.state = 'SEARCHING';
     this.client = null;
     this.lastMessageAt = null;
+    this.lastValidAt = null;
     this.messageTimes = [];
     this.lastSeq = null;
     this.lostPackets = 0;
@@ -53,7 +54,7 @@ class MqttLink extends EventEmitter {
     this.stopped = false;
     this._setState('CONNECTING');
     this.client = mqtt.connect(this.cfg.url, {
-      clientId: `btms-dashboard-${process.pid}`,
+      clientId: this.cfg.clientId || `btms-dashboard-${process.pid}`,
       clean: true,
       connectTimeout: 10000,
       reconnectPeriod: 3000,
@@ -69,27 +70,30 @@ class MqttLink extends EventEmitter {
           return;
         }
         log.info('mqtt', `subscribe ${this.cfg.topic} @ ${publicBrokerUrl(this.cfg.url)}`);
-        this._setState(this.lastMessageAt ? 'ONLINE' : 'WAITING');
+        this._setState('WAITING');
       });
     });
     this.client.on('reconnect', () => this._setState('CONNECTING'));
+    this.client.on('close', () => { if (!this.stopped) this._setState('WAITING'); });
     this.client.on('offline', () => this._setState('WAITING'));
     this.client.on('error', (error) => {
-      log.warn('mqtt', error.message);
+      log.warn('mqtt', error.code || 'koneksi gagal');
       this._setState('WAITING');
     });
-    this.client.on('message', (topic, message) => {
+    this.client.on('message', (topic, message, packet) => {
+      if (packet?.retain) return;
       if (topic !== this.cfg.topic) return;
       const receivedAt = Date.now();
       this.lastMessageAt = receivedAt;
       this.messageTimes.push(receivedAt);
       if (this.messageTimes.length > 20) this.messageTimes.shift();
-      this._setState('ONLINE');
       this.emit('message', message, receivedAt);
     });
   }
 
   noteSequence(sequence) {
+    this.lastValidAt = this.lastMessageAt;
+    this._setState('ONLINE');
     if (this.lastSeq !== null) {
       const delta = (sequence - this.lastSeq + 256) % 256;
       if (delta > 1 && delta < 128) this.lostPackets += delta - 1;
@@ -110,8 +114,8 @@ class MqttLink extends EventEmitter {
   }
 
   getStatus() {
-    const stale = this.lastMessageAt !== null &&
-      Date.now() - this.lastMessageAt > this.cfg.staleAfterMs;
+    const stale = this.lastValidAt !== null &&
+      Date.now() - this.lastValidAt > this.cfg.staleAfterMs;
     return {
       state: stale && this.state === 'ONLINE' ? 'WAITING' : this.state,
       transport: 'mqtt',
@@ -121,7 +125,8 @@ class MqttLink extends EventEmitter {
       topic: this.cfg.topic,
       simulated: this.simulated,
       rateHz: this.getRateHz(),
-      lastFrameAt: this.lastMessageAt,
+      lastFrameAt: this.lastValidAt,
+      lastReceivedAt: this.lastMessageAt,
       stale,
       lostPackets: this.lostPackets,
       checksumErrors: 0,

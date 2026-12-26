@@ -1,0 +1,70 @@
+'use strict';
+
+const { EnergyIntegrator } = require('./energy');
+
+// EnergyIntegrator V2 menerima arus discharge negatif. Inversi hanya
+// di batas ini. API penelitian selalu positif untuk discharge, termasuk net.
+class SessionEnergy {
+  constructor(config) {
+    this.config = config;
+    this.channels = null;
+    this.final = null;
+  }
+
+  startSession(session = {}) {
+    this.metadata = session.metadata || {};
+    this.final = null;
+    this.rejected = 0;
+    this.method = null;
+    this.channels = Object.fromEntries(['selected', 'raw', 'compensated', 'bms'].map(label =>
+      [label, new EnergyIntegrator({ ...this.config.integration, label })]));
+  }
+
+  markBreak() {
+    for (const integrator of Object.values(this.channels || {})) integrator.markBreak();
+  }
+
+  reject() {
+    if (this.channels) this.rejected++;
+  }
+
+  snapshot() {
+    if (!this.channels) return this.final;
+    const read = channel => {
+      const s = channel.snapshot();
+      const q = s.quality;
+      const powerDuration = q.integratedDurationS - q.energyMissingDurationS;
+      const valid = q.integratedDurationS > 0;
+      const ah = valid ? s.ahDischarge : null;
+      const wh = powerDuration > 0 ? s.whDischarge : null;
+      return {
+        ahDischarge: ah, whDischarge: wh,
+        ahCharge: valid ? s.ahCharge : null, whCharge: powerDuration > 0 ? s.whCharge : null,
+        ahNet: valid ? ah - s.ahCharge : null, whNet: wh === null ? null : wh - s.whCharge,
+        quality: { ...q, rejectedSamples: this.rejected + q.totalSamples - q.validSamples,
+          complete: valid && !q.missingDurationS && !q.energyMissingDurationS }
+      };
+    };
+    const { selected, raw, compensated, bms } = this.channels;
+    return { ...read(selected), raw: read(raw), compensated: read(compensated), bms: read(bms) };
+  }
+
+  update(t, readings, voltage, bmsVoltage, method) {
+    if (!this.channels) return this.final;
+    if (this.method !== null && this.method !== method) this.channels.selected.markBreak();
+    this.method = method;
+    for (const [name, channel] of Object.entries(this.channels)) {
+      const value = readings[name];
+      channel.update(t, Number.isFinite(value) ? -value : null, name === 'bms' ? bmsVoltage : voltage);
+    }
+    return this.snapshot();
+  }
+
+  stopSession() {
+    this.final = this.snapshot();
+    this.channels = null;
+    this.metadata = null;
+    return this.final;
+  }
+}
+module.exports = { SessionEnergy };
