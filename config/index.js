@@ -150,6 +150,10 @@ function validate(system, calibration) {
   if (!Number.isInteger(f.medianWindow) || f.medianWindow < 1 || f.medianWindow > 101 ||
       !(f.emaAlpha > 0 && f.emaAlpha <= 1) || !Number.isInteger(f.stuckSamples) || f.stuckSamples < 2)
     fail('Parameter filter suhu tidak sah');
+  const cal = f.calibration;
+  if (!cal?.version || typeof cal.verified !== 'boolean' || !Array.isArray(cal.pointsC) || cal.pointsC.length < 2 ||
+      !cal.pointsC.every((x, k) => isNum(x) && (k === 0 || x > cal.pointsC[k - 1])))
+    fail('temperature.calibration harus memiliki version, verified, dan pointsC yang menaik');
   const pl = f.plausibility;
   if (![pl.outlierDeltaC, pl.coldOutlierDeltaC, pl.maxStepCPerSample, pl.restSpreadWarnC].every((x) => x > 0) ||
       !Number.isInteger(pl.minSensorsForOutlier) || pl.minSensorsForOutlier < 3)

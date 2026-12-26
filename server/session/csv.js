@@ -44,7 +44,7 @@ function metadataLines(session, cfg) {
     current_headline:m.inaHeadline || cfg.current.inaHeadline,
     sensor_polarity:m.polarity || { ina:cfg.current.polarity.ina, bms:cfg.current.polarity.bms },
     voltage_method:'MQTT memakai enam tegangan sel JK secara langsung. Lihat voltage_source.',
-    compensation:m.calibration || cfg.current.r100, integration:m.integration || cfg.integration,
+    compensation:m.calibration || cfg.current.r100, temperature_calibration:m.temperatureCalibration, integration:m.integration || cfg.integration,
     analysis:cfg.analysis, min_comparison_a:cfg.current.comparisonMinCurrentA,
     thresholds:cfg.thresholds, expected_firmware:cfg.meta.expectedFirmware,
     firmware:'Lihat firmware_version pada setiap baris jika dikirim perangkat.',

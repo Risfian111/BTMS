@@ -178,6 +178,13 @@
     "tripInferenceEnabled": true
   },
   "temperature": {
+    "calibration": {
+      "version": "NTC-REV4",
+      "method": "two_point",
+      "pointsC": [19.5, 29.0],
+      "verified": false,
+      "note": "Koefisien berada di firmware Mega. Lerengnya berbeda antarsensor sehingga selisih suhu antarsel memuat galat kalibrasi. Isi ulang setelah keenam NTC dikalibrasi bersama, lihat docs/CALIBRATION_PROCEDURE.md bagian 8."
+    },
     "plausibility": {
       "outlierDeltaC": 15,
       "coldOutlierDeltaC": 8,

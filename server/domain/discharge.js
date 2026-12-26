@@ -42,10 +42,16 @@ function metadata(input, config) {
     effectiveCapacityAh:b.effectiveCapacityAh, nominalVoltageV:config.derived.packNominalV,
     firmwareVersion:null, expectedFirmware:config.meta.expectedFirmware, processingVersion:config.meta.processingVersion,
     calibrationVersion:current.r100.version, calibrationVerified:current.r100.verified,
-    calibration:{...current.r100}, integration:{...config.integration}, currentSource:current.primarySource,
+    calibration:{...current.r100}, temperatureCalibration:ntcCalibration(config), integration:{...config.integration}, currentSource:current.primarySource,
     inaHeadline:current.inaHeadline, polarity:{ina:current.polarity.ina,bms:current.polarity.bms},
     signConvention:current.signConvention, thresholds:config.thresholds
   };
+}
+
+/** Identitas kalibrasi NTC. Koefisiennya ada di firmware, bukan di server. */
+function ntcCalibration(config) {
+  const { version, method, pointsC, verified } = config.temperature.calibration;
+  return { version, method, pointsC, verified };
 }
 
 /**

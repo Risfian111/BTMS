@@ -2,6 +2,8 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const config = require('../../config');
+const { metadata } = require('../../server/domain/discharge');
 const { Bench } = require('../helpers/frames');
 
 const near = (a, b, tolerance = 1e-9) => assert.ok(Number.isFinite(a) && Math.abs(a - b) <= tolerance, `${a} != ${b}`);
@@ -174,4 +176,13 @@ test('sebaran NTC saat istirahat dilaporkan sebagai offset, bukan suhu tidak sah
   assert.equal(note.length, 1);
   assert.match(note[0].message, /TT06/);
   assert.ok(t.load.warnings.includes('NTC_REST_SPREAD'));
+});
+
+test('status kalibrasi NTC tercatat pada metadata sesi, konfigurasi yang tidak sah ditolak', () => {
+  const cfg = config.get();
+  const m = metadata({ wirewoundCount: 2, cellSpacingMm: 19, workingFluid: 'ASE', repetition: 1 }, cfg);
+  assert.deepEqual(m.temperatureCalibration, { version: 'NTC-REV4', method: 'two_point', pointsC: [19.5, 29], verified: false });
+  for (const calibration of [{ verified: 'ya' }, { pointsC: [29, 19.5] }, { pointsC: [25] }, { version: '' }]) {
+    assert.throws(() => config.validateOverrides({ temperature: { calibration } }), /temperature\.calibration/);
+  }
 });

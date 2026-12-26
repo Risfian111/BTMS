@@ -303,6 +303,7 @@ function columnValues(ws, header) {
       for (const name of ['01_Ringkasan', '14_Keterangan']) wb.getWorksheet(name).eachRow((r) => text.push(String(r.getCell(2).value)));
       assert.ok(text.some((v) => /hasil tidak dihitung/.test(v)));
       assert.ok(text.some((v) => /^LEGACY_UNVERIFIED\. /.test(v)));
+      assert.ok(text.some((v) => /^Kalibrasi NTC tidak tercatat pada sesi ini\. Selisih temperatur antarsel/.test(v)));
       const zip = await JSZip.loadAsync(buf);
       assert.equal(zip.file(/^xl\/charts\//).length, 0, 'tidak ada grafik dari data yang tidak terverifikasi');
     });

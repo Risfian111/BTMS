@@ -151,7 +151,7 @@ function summarySections(p, key) {
   ];
   const result = key || [['Muatan menurut versi lama (Ah)', s.ah ?? null, '0.0000'], ['Jumlah kejadian menurut versi lama', s.eventCount ?? null],
     ['Keterangan', 'Arah arus dan validitas tidak tercatat pada CSV versi lama, sehingga hasil tidak dihitung. ' +
-      'Gunakan Pengolahan ulang pada halaman Riwayat.']];
+      'Gunakan Pengolahan ulang pada rincian Riwayat Sesi.']];
   const contents = [
     ['Data', `${p.data.values.length} baris × ${p.data.headers.length} kolom (berkas ${p.data.name})`],
     ['Event', p.events ? `${p.events.values.length} baris (berkas ${p.events.name})` : 'Tidak ada berkas event untuk sesi ini'],
@@ -222,6 +222,14 @@ function resistanceRow(r, line) {
     delta_voltage_v:() => formula(`${at('voltage_after_v')}-${at('voltage_before_v')}`,r[key]),
     resistance_est_mohm:() => formula(`-1000*${at('delta_voltage_v')}/${at('delta_current_a')}`,r[key])
   }[key]?.() ?? r[key]));
+}
+
+/** Keterangan kalibrasi NTC. Sesi lama tidak mencatatnya. */
+function ntcNote(c) {
+  if (c?.verified) return `Kalibrasi ${c.version} pada ${c.pointsC.join(' dan ')} °C sudah diverifikasi.`;
+  return (c ? `Kalibrasi ${c.version} pada ${c.pointsC.join(' dan ')} °C belum diverifikasi. ` : 'Kalibrasi NTC tidak tercatat pada sesi ini. ') +
+    'Selisih temperatur antarsel dapat memuat galat kalibrasi beberapa derajat dan belum dapat dinyatakan sebagai pengaruh pendinginan. ' +
+    'Lihat docs/CALIBRATION_PROCEDURE.md bagian 8.';
 }
 
 async function writeSessionWorkbook(stream, prepared) {
@@ -334,7 +342,7 @@ async function writeSessionWorkbook(stream, prepared) {
   await table(14,['Topik','Metode dan batas interpretasi'],[
     ['Status',{
       LEGACY_UNVERIFIED:'LEGACY_UNVERIFIED. CSV versi lama hanya disalin ke 03. Lembar 04–09, 12, 13, dan 15 kosong karena arah arus '+
-        'dan validitasnya tidak tercatat. Gunakan Pengolahan ulang pada halaman Riwayat atau npm run reprocess.',
+        'dan validitasnya tidak tercatat. Gunakan Pengolahan ulang pada rincian Riwayat Sesi atau npm run reprocess.',
       REPROCESSED:'REPROCESSED. Lembar 04–09, 12, 13, dan 15 dihitung ulang dari data asli dengan parameter pada 02. Data asli tidak berubah.'
     }[status] || status+'. Seluruh lembar dihitung dari CSV sesi yang direkam aplikasi.'],
     ...(alasan ? [['Alasan pengolahan ulang',alasan]] : []),
@@ -345,6 +353,7 @@ async function writeSessionWorkbook(stream, prepared) {
     ['Kualitas','Lihat 12 dan temp_reasons1–6 pada 06. Mask bit 0–5 berturut-turut mewakili sensor 1–6.'],
     ['Polaritas','Pada kanal normalisasi, discharge positif dan charge negatif. Tanda asli tersedia di 03 dan 07.'],
     ['R100','INA226 EST = (I_raw − offset) × gain jika model diterapkan. Periksa sumber dan versi per baris.'],
+    ['Temperatur',ntcNote(session.metadata?.temperatureCalibration)],
     ['Perbandingan','JK BMS adalah pembanding. ΔI = ||I_EST| − |I_JK||. Deviasi = 100 ΔI / |I_JK| bila |I_JK| ≥ '+minI+' A.'],
     ['Deviasi stabil','deviation_stable_pct pada 07 dan grafik deviasi hanya memuat fase STABLE_DISCHARGE. Arus JK BMS tertinggal 1–3 sampel, sehingga deviasi pada transisi beban bukan kesalahan alat.'],
     ['Daya','P = V INA × I terpilih. Daya discharge = maksimum dari 0 dan P. Perkiraan daya JK memakai jumlah sel.'],

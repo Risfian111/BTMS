@@ -82,6 +82,7 @@ function renderTable(d) {
 export function renderThermal(d) {
   if (!d) return;
   const ot = state.config?.thresholds?.overTemperature;
+  const calibration = state.config?.temperature?.calibration;
   const temps = d.cells.map((c) => c.temperature).filter(Number.isFinite);
   const hasData = temps.length > 0;
   const dT = Number.isFinite(d.temp.max) && Number.isFinite(d.temp.min) ? d.temp.max - d.temp.min : null;
@@ -92,7 +93,10 @@ export function renderThermal(d) {
   setText("thMinSensor", d.temp.minSensor ? `TT0${d.temp.minSensor}` : "");
   setText("thDelta", dT === null ? "--" : `${num(dT, 2)} °C`);
   setText("thDeltaNote", d.temp.restSpread >= state.config?.temperature?.plausibility?.restSpreadWarnC
-    ? "saat istirahat, dipengaruhi offset NTC" : "keseragaman");
+    ? "saat istirahat, dipengaruhi offset NTC" : calibration?.verified === false ? "kalibrasi NTC UNVERIFIED" : "keseragaman");
+  $("ntcCalibration").hidden = calibration?.verified !== false;
+  if (calibration?.verified === false) setText("ntcCalibration",
+    `Kalibrasi NTC (${calibration.version}, titik ${calibration.pointsC.join(" dan ")} °C) belum diverifikasi. Selisih suhu antarsel dapat memuat galat kalibrasi beberapa derajat.`);
   setText("thAvg", Number.isFinite(d.temp.avg) ? `${num(d.temp.avg, 1)} °C` : "--");
   setText("thValid", `${temps.length}/${d.cells.length} sensor valid`);
   setText("thLimit", Number.isFinite(ot) ? `${num(ot, 0)} °C` : "--");
