@@ -61,9 +61,10 @@ function loadSnapshot(config, meta, t) {
   if ((currentA ?? meta?.currentSetpoint) > config.thresholds.overCurrent) warnings.push('OVER_SYSTEM_CURRENT');
   if (currentA > 32.767 || t?.current?.overflow) warnings.push('CAN_103_RANGE');
   if (t?.validMask?.temp !== 63 || t?.cells?.some(c => c.uncertain)) warnings.push('TEMPERATURE_UNAVAILABLE');
-  if (t?.temp?.max >= config.thresholds.overTemperature) warnings.push('OVER_TEMPERATURE');
+  if ((t?.temp?.alarmMax ?? t?.temp?.max) >= config.thresholds.overTemperature) warnings.push('OVER_TEMPERATURE');
   if (!t?.bms?.online || !t.bms.alarmValid || t.bms.current == null || t?.validMask?.cell !== 63) warnings.push('BMS_INVALID');
   if (t?.bms?.alarmBits) warnings.push('BMS_ALARM');
+  if (t?.canConnected !== true) warnings.push('CAN_UNVERIFIED');
   if (!t?.pack?.valid) warnings.push('PACK_INVALID');
   if (config.alarms.provisional) warnings.push('SAFETY_UNVERIFIED');
   return { wirewoundCount:count, resistorNominalOhm:r, resistorPowerRatingW:rating, equivalentOhm,

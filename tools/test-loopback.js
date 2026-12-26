@@ -1,0 +1,135 @@
+'use strict';
+
+// Broker MQTT 3.1.1 minimal pada loopback. Tanpa internet atau perangkat.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const net = require('node:net');
+const { once } = require('node:events');
+const { setTimeout: delay } = require('node:timers/promises');
+const { spawn } = require('node:child_process');
+const { io } = require('socket.io-client');
+const packets = require('mqtt-packet');
+const Database = require('better-sqlite3');
+
+async function listen(server) {
+  server.listen(0, '127.0.0.1');
+  await once(server,'listening');
+  return server.address().port;
+}
+
+async function until(condition, timeout = 12000) {
+  const deadline = Date.now()+timeout;
+  while (!condition()) {
+    if (Date.now() > deadline) throw Error('Timeout: ' + condition.toString());
+    await delay(30);
+  }
+}
+
+async function main() {
+  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'btms-loopback-'));
+  const probe = net.createServer();
+  const port = await listen(probe);
+  probe.close();
+  await once(probe,'close');
+  const topic = 'test/isolated/telemetry';
+  let publisher, connections = 0;
+  const sockets = new Set();
+  const broker = net.createServer(client => {
+    sockets.add(client);
+    const parser = packets.parser();
+    const send = pkt => client.write(packets.generate(pkt));
+    client.on('data',chunk => parser.parse(chunk));
+    client.on('error',()=>{});
+    client.on('close',()=>sockets.delete(client));
+    parser.on('packet', p => {
+      if (p.cmd === 'connect') send({cmd:'connack',returnCode:0});
+      if (p.cmd === 'subscribe') {
+        assert.equal(p.subscriptions[0].topic,topic);
+        send({cmd:'suback',messageId:p.messageId,granted:[0]});
+        publisher = { client, publish(payload,retain=false) {
+          send({cmd:'publish',topic,payload,retain,qos:0});
+        } };
+        connections++;
+      }
+      if (p.cmd === 'pingreq') send({cmd:'pingresp'});
+    });
+  });
+  const brokerPort = await listen(broker);
+  const databasePath = path.join(dir,'isolated.sqlite');
+  const base = 'http://127.0.0.1:'+port;
+  const child = spawn(process.execPath,['server/server.js'],{
+    cwd:path.resolve(__dirname,'..'), windowsHide:true, stdio:'inherit',
+    env:{ ...process.env, SIM:'0', BTMS_MODE:'live', BTMS_SOURCE:'mqtt', BTMS_DATA_DIR:dir, BTMS_DB_PATH:databasePath,
+      BTMS_HOST:'127.0.0.1', BTMS_AUTH_ALL:'0', PORT:String(port), MQTT_TOPIC:topic,
+      MQTT_USERNAME:'',MQTT_PASSWORD:'', MQTT_TLS:'0', MQTT_URL:'mqtt://127.0.0.1:'+brokerPort }
+  });
+  const client = io(base,{autoConnect:false,transports:['websocket']});
+  const samples = [];
+  client.on('telemetry',t=>samples.push(t));
+  const action = (name,payload) => client.timeout(5000).emitWithAck(name,payload);
+  const meta = {wirewoundCount:6,cellSpacingMm:19,workingFluid:'ASE',repetition:1};
+  const frame = (seq,up) => JSON.stringify({device_id:'BTMS_ESP32S3',source:'esp32_can',seq,uptime_ms:up,
+    can_connected:true,cell_voltages:Array(6).fill(3.2),cell_voltage_valid:true,
+    ina_pack_valid:true,pack_voltage_v:19.2,pack_current_a:10,pack_power_w:192,
+    ina_shunt_valid:true,shunt_voltage_mv:7.5,bms_current_valid:true,bms_current_a:-15.79,
+    alarm_bits:0,alarm_valid:true,ntc_valid_mask:63,temperatures_c:[30,31,32,32,31,30]});
+  try {
+    await until(()=>connections===1);
+    client.connect();
+    await until(()=>client.connected);
+    const response = await fetch(base+'/api/preflight',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(meta)});
+    assert.ok((await response.json()).warnings.includes('CAN_103_RANGE'));
+    const start = await action('session:start',meta);
+    assert.equal(start.ok,true, start.error);
+    assert.match(start.session.fileName,/^S01_6WR_3p3Ohm_19mm_ASE_R1_\d{8}_\d{6}\.csv$/);
+    publisher.publish(frame(253,3000),true);
+    publisher.publish(frame(254,4000));
+    await until(()=>samples.length===1);
+    await delay(260);
+    publisher.publish(frame(255,4250));
+    publisher.publish(frame(255,4250));
+    await until(()=>samples.length===2);
+    publisher.client.destroy();
+    await until(()=>connections===2);
+    publisher.publish(frame(255,4250));
+    publisher.publish(frame(0,7300));
+    await until(()=>samples.length===3);
+    await delay(270);
+    publisher.publish(frame(1,7550));
+    await until(()=>samples.length===4);
+    assert.equal(samples[3].link.duplicates,2);
+    const stop = await action('session:stop',{id:'S01'});
+    assert.equal(stop.ok,true,stop.error);
+    const energy = stop.summary.integration;
+    assert.ok(energy.quality.missingDurationS > 2);
+    assert.ok(Math.abs(energy.quality.integratedDurationS-0.5)<0.08);
+    assert.ok(Math.abs(energy.whDischarge-19.2*energy.ahDischarge)<1e-9);
+    const db = new Database(databasePath,{readonly:true});
+    try {
+      const raw = db.prepare('SELECT payload FROM raw_frames ORDER BY sample_id').pluck().all();
+      assert.deepEqual(raw,[frame(254,4000),frame(255,4250),frame(0,7300),frame(1,7550)]);
+      assert.equal(db.prepare('SELECT COUNT(*) FROM v_research WHERE ina_est_a IS NOT NULL').pluck().get(),4);
+      assert.equal(db.prepare('SELECT wh FROM test_sessions').pluck().get(),energy.whDischarge);
+    } finally { db.close(); }
+    const q = await (await fetch(base+'/api/sessions/S01/quality')).json();
+    assert.equal(q.total,4);
+    assert.ok(q.rows[0].validity.valid_ina_current);
+    assert.equal((await (await fetch(base+'/api/sessions?wirewoundCount=2')).json()).length,0);
+    const file = await fetch(base+'/api/sessions/S01/export.xlsx');
+    assert.equal(file.status,200);
+    assert.equal(Buffer.from(await file.arrayBuffer()).subarray(0,2).toString(),'PK');
+    console.log('OK MQTT loopback, reconnect, Socket.IO, CSV, SQLite, HTTP dan Excel');
+  } finally {
+    client.disconnect();
+    if (child.exitCode === null) {
+      const exited = once(child,'exit');
+      child.kill();
+      await exited;
+    }
+    for (const s of sockets) s.destroy();
+    broker.close();
+    fs.rmSync(dir,{recursive:true,force:true,maxRetries:3});
+  }
+}
+main().catch(err=>{console.error(err);process.exitCode=1;});

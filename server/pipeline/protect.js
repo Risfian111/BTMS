@@ -56,20 +56,24 @@ class ProtectionEngine {
     this.activeEvents = {};
     this.eventCounter = 0;
     this.setLoadRequested(false);
-    this.expectedCurrent = null;   // arus setpoint sesi, untuk inferensi trip
+    this.expectedCurrent = null;   // kompatibilitas V1, tidak dipakai sebagai bukti trip
   }
 
-  interrupt() {
+  interruptTrip() {
     this.runStart = null;
     this.armed = false;
     this.tripCounter = 0;
+  }
+
+  interrupt() {
+    this.interruptTrip();
     this.previousTime = null;
     for (const p of PARAMETERS) this.counters[p] = this.clearCounters[p] = 0;
   }
 
   setLoadRequested(value) {
     this.loadRequested = value === true;
-    this.interrupt();
+    this.interruptTrip();
   }
 
   setExpectedCurrent(amps) {
@@ -227,28 +231,29 @@ class ProtectionEngine {
     let tripSource = null;
     let bmsTripped = false;
     const rule = this.cfg.alarms.tripInference;
-    const hasCurrent = Number.isFinite(d.pack.current) && d.canConnected !== false && d.bms.online &&
+    const ina = d.current?.ina;
+    const hasCurrent = Number.isFinite(ina) && d.canConnected === true && d.bms.online &&
       Number.isFinite(d.bms.current);
     const inferenceActive = this.cfg.protection.tripInferenceEnabled && rule.enabled && this.loadRequested;
     const confirmed = d.bms.tripConfirmed === true && d.bms.online && d.canConnected === true;
     if (confirmed) {
       bmsTripped = true;
       tripSource = 'jkbms';
-      this.interrupt();
+      this.interruptTrip();
     } else if (!inferenceActive || !hasCurrent) {
-      this.interrupt();
-    } else if (d.pack.current >= rule.activeCurrentA && -d.bms.current >= rule.activeCurrentA) {
+      this.interruptTrip();
+    } else if (ina >= rule.activeCurrentA && -d.bms.current >= rule.activeCurrentA) {
       this.runStart ??= this.now;
       this.armed = this.now-this.runStart >= rule.minActiveSeconds*1000;
       this.tripCounter = 0;
-    } else if (this.armed && Math.abs(d.pack.current) <= rule.dropCurrentA &&
+    } else if (this.armed && Math.abs(ina) <= rule.dropCurrentA &&
         Math.abs(d.bms.current) <= rule.dropCurrentA) {
       if (++this.tripCounter >= this.debounce) {
         bmsTripped = true;
         tripSource = 'inferred';
       }
     } else {
-      this.interrupt();
+      this.interruptTrip();
     }
     const tripDetection = confirmed ? 'jkbms' : inferenceActive ? 'inferred' : 'unavailable';
     if (bmsTripped && this.tripState !== 'BMS_TRIP') {
@@ -311,6 +316,28 @@ class ProtectionEngine {
       closedEvents,
       activeCount: Object.keys(this.activeEvents).length
     };
+  }
+
+  communication(link, now = Date.now()) {
+    const state = link.stale ? 'DATA_STALE' :
+      link.transport === 'mqtt' && link.connected === false ? 'MQTT_OFFLINE' : null;
+    const newEvents = [], closedEvents = [];
+    this.now = now;
+    for (const name of ['DATA_STALE','MQTT_OFFLINE']) {
+      const ev = this.activeEvents[name];
+      if (state === name && !ev) {
+        const alert = this._newEvent('ALARM','server',name,'link',null,null,null,
+          'Komunikasi terganggu. Periksa perangkat dan jaringan.');
+        alert.unit = '';
+        newEvents.push(alert);
+        this.activeEvents[name] = alert;
+      } else if (ev && state !== name) {
+        ev.tEnd = new Date(now).toISOString();
+        closedEvents.push(ev);
+        delete this.activeEvents[name];
+      }
+    }
+    return { state, newEvents, closedEvents };
   }
 
   getEvents() {

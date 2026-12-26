@@ -21,6 +21,7 @@ class SessionSummary {
   reset() {
     this.count = 0;
     this.firstSeq = null;
+    this.deltaUncertainty = null;
     this.lastSeq = null;
 
     this.current = { sum: 0, n: 0, max: null, min: null, spreadSum: 0, spreadMax: null };
@@ -46,6 +47,7 @@ class SessionSummary {
     this.count++;
     if (this.firstSeq === null) this.firstSeq = d.seq;
     this.lastSeq = d.seq;
+    this.deltaUncertainty = d.voltage.deltaUncertainty;
 
     if (d.pack.current !== null) {
       const a = d.pack.current;
@@ -163,7 +165,7 @@ class SessionSummary {
         cellMax: round(this.cellV.max, 4),
         cellMaxCell: this.cellV.maxCell,
         deltaMax: round(this.cellV.deltaMax, 4),
-        deltaUncertainty: round(this.cfg.derived.deltaVUncertainty, 4)
+        deltaUncertainty: this.deltaUncertainty ?? null
       },
 
       temperature: {

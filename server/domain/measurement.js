@@ -81,14 +81,17 @@ function measurement(sample, payload, config) {
     }
   } else if (raw === null && (sample.flags.inaPackValid === false || mv !== null)) calibration.status = 'INVALID';
 
+  if (!can && payload.calibration_status === 'STALE') calibration.status = 'STALE';
+  if (raw === null) warn('raw_current_unavailable', 'Arus mentah tidak diketahui atau tidak valid.');
   if (!signKnown) warn('unknown_polarity', 'Konvensi polaritas tidak dikenal.');
   const signedBms = sample.current.bmsRaw;
   const bms = signedBms === null || !signKnown ? null : -signedBms;
   const useEst = model.mode === 'COMPENSATED';
   const ina = !signKnown ? null : useEst ? (calibration.verified ? compensated : null) : raw;
+  const useReference = config.current.primarySource === 'reference';
   const useBms = config.current.primarySource === 'bms';
-  const selected = useBms ? bms : ina;
-  const method = useBms ? 'JK_BMS' : useEst ? 'INA_COMPENSATED' : 'INA_RAW';
+  const selected = useReference ? null : useBms ? bms : ina;
+  const method = useReference ? 'REFERENCE_UNAVAILABLE' : useBms ? 'JK_BMS' : useEst ? 'INA_COMPENSATED' : 'INA_RAW';
   const voltage = sample.pack.voltageIna;
   const power = i => i !== null && voltage !== null ? i * voltage : null;
   const magnitude = selected === null ? null : Math.abs(selected);

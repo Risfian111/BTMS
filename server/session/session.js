@@ -59,7 +59,7 @@ class SessionManager {
     }
 
     const meta = readMetadata(metadata ?? {}, this.cfg);
-    const now = new Date();
+    const now = new Date(Date.now());
     const id = this._nextId(options.nextNumber);
 
     const label = meta.wirewoundCount
@@ -93,7 +93,7 @@ class SessionManager {
     this.summary.reset();
     this.validations = [];
 
-    log.info('session', `mulai ${id} — ${meta.cRate}, ${meta.cellSpacingMm} mm, ` +
+    log.info('session', `mulai ${id} — ${label}, ${meta.cellSpacingMm} mm, ` +
                         `${meta.workingFluid}, pengulangan ${meta.repetition}`);
     if (this.active.simulated)
       log.warn('session', 'SESI DALAM MODE SIMULASI — bukan data pengujian');
@@ -157,7 +157,7 @@ class SessionManager {
     }
 
     const session = this.active;
-    session.stoppedAt = new Date().toISOString();
+    session.stoppedAt = new Date(Date.now()).toISOString();
     this.active = null;
     const link = { ...linkStatus };
     for (const key of ['lostPackets', 'checksumErrors', 'malformed', 'duplicates', 'invalidFrames']) {
@@ -199,8 +199,8 @@ class SessionManager {
   }
 
   _appendIndex(summary) {
-    const list = this.listSessions();
-    if (list.some((s) => s.id === summary.sessionId)) throw new Error('ID sesi sudah digunakan');
+    const list = this._readIndex(this.indexPath);
+    if (this.listSessions().some((s) => s.id === summary.sessionId)) throw new Error('ID sesi sudah digunakan');
     list.push({
       id: summary.sessionId,
       startedAt: summary.startedAt,
@@ -232,8 +232,21 @@ class SessionManager {
   }
 
   listSessions() {
+    const byId = new Map();
+    for (const file of [this.cfg.logging.legacyIndex,this.cfg.logging.archiveIndex,this.indexPath]) {
+      if (!file) continue;
+      for (const row of this._readIndex(file)) {
+        const previous = byId.get(row.id);
+        if (previous && previous.startedAt !== row.startedAt) throw Error('Konflik ID sesi '+row.id);
+        byId.set(row.id,row);
+      }
+    }
+    return Array.from(byId.values());
+  }
+
+  _readIndex(file) {
     try {
-      const list = JSON.parse(fs.readFileSync(this.indexPath, 'utf8').replace(/^\uFEFF/, ''));
+      const list = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
       if (!Array.isArray(list) || list.some((s) => !s || typeof s.id !== 'string')) {
         throw new Error('Format indeks tidak valid');
       }

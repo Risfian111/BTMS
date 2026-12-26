@@ -263,13 +263,16 @@ class MqttAdapter {
 
     // Sel (JK BMS via CAN)
     const cellArr = payload.cell_voltages ?? payload.cell_voltage;
+    const cellMask = Number.isInteger(payload.cell_voltage_valid_mask) &&
+      payload.cell_voltage_valid_mask >= 0 && payload.cell_voltage_valid_mask < 1<<n
+      ? payload.cell_voltage_valid_mask : null;
     const cellsUsable = cellFlag === true && canOk;
     if (canOk && cellFlag !== true) warnings.push(makeWarning('cell_voltage_invalid'));
     const implausibleCells = [];
     const cells = cellArr.map((value, i) => {
       const x = finite(value);
       let voltage = null;
-      if (cellsUsable && x !== null) {
+      if ((cellMask === null ? cellsUsable : canOk && (cellMask & (1<<i))) && x !== null) {
         if (inRange(x, this.cellRange)) voltage = x;
         else implausibleCells.push(`sel ${i + 1} = ${fmt(x)} V`);
       }

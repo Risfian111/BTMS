@@ -126,7 +126,7 @@ class TelemetryDatabase {
       if (!exists) db.exec(SCHEMA_SQL);
       db.exec(MIGRATION);
       if (db.pragma('foreign_key_check').length) throw new Error('Relasi database tidak konsisten');
-      db.pragma('user_version = 4');
+      db.pragma('user_version = ' + SCHEMA_VERSION);
     }).immediate();
   }
 

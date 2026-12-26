@@ -110,4 +110,4 @@ const sample = (seq, extra = {}) => ({
 }
 
 fs.rmSync(dir, { recursive: true, force: true });
-console.log('SQLite telemetry storage (skema v2 + migrasi v1): OK');
+console.log('SQLite telemetry storage (skema v4 + migrasi v1): OK');

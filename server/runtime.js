@@ -14,6 +14,11 @@ function runtime(config, env = process.env) {
       logging[key] = path.resolve(base, logging[key].replace(/^data[/\\]/,''));
     }
   }
+  if (!sim) {
+    logging.legacyIndex = logging.sessionIndex;
+    logging.archiveIndex = path.join(base,'research','archive.json');
+    logging.sessionIndex = path.join(base,'research','sessions.json');
+  }
   const livePath = path.resolve(root, env.BTMS_DB_PATH || path.join(data,path.basename(config.database.path)));
   const dbPath = sim ? path.resolve(root, env.BTMS_SIM_DB_PATH || path.join(base, path.basename(config.database.simulationPath))) : livePath;
   if (sim && [livePath, path.resolve(root,config.database.path)].some(p => p.toLowerCase() === dbPath.toLowerCase())) {
@@ -31,6 +36,6 @@ function runtime(config, env = process.env) {
   }
   const mqtt = { ...config.mqtt, url, topic:env.MQTT_TOPIC || config.mqtt.topic,
     clientId:env.MQTT_CLIENT_ID, username:env.MQTT_USERNAME, password:env.MQTT_PASSWORD };
-  return { config:{...config, logging}, source, dbPath, mqtt };
+  return { config:{...config, server:{...config.server,host:env.BTMS_HOST || config.server.host}, logging}, source, dbPath, mqtt };
 }
 module.exports = { runtime };

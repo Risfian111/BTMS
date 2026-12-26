@@ -119,6 +119,7 @@ class MqttLink extends EventEmitter {
     return {
       state: stale && this.state === 'ONLINE' ? 'WAITING' : this.state,
       transport: 'mqtt',
+      connected: this.client?.connected === true,
       broker: publicBrokerUrl(this.cfg.url),
       tls: usesTls(this.cfg.url),
       authenticated: Boolean(this.cfg.username) || urlHasUsername(this.cfg.url),

@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * Tahap 4 pipeline: menghitung besaran turunan.
+ * Hanya serial lama dan simulator. Jalur MQTT ada di server/mqtt/telemetry.js. Tahap 4: menghitung besaran turunan.
  *
  * DUA KEPUTUSAN INTI ADA DI FILE INI.
  *
@@ -43,6 +43,7 @@ class Deriver {
     this.sessionAh = 0;
     this.sessionWh = 0;
     this.lastIntegrationMs = null;
+    this.integrator = new (require('../domain/energy').EnergyIntegrator)(this.cfg.integration);
     this.sessionActive = true;
   }
 
@@ -79,19 +80,12 @@ class Deriver {
     return out;
   }
 
-  _integrateEnergy(current, power, tServerMs) {
+  _integrateEnergy(current, voltage, tServerMs) {
     if (!this.sessionActive) return;
-    if (this.lastIntegrationMs === null) { this.lastIntegrationMs = tServerMs; return; }
-
-    const dtHour = (tServerMs - this.lastIntegrationMs) / 3600000;
-    this.lastIntegrationMs = tServerMs;
-
-    if (current === null) return;
-    // Deadband mencegah noise di sekitar nol terakumulasi menjadi drift SoC.
-    if (Math.abs(current) < this.cfg.protection.tripCurrentDeadband) return;
-
-    this.sessionAh += Math.abs(current) * dtHour;
-    if (power !== null) this.sessionWh += Math.abs(power) * dtHour;
+    this.integrator.update(tServerMs, current, voltage);
+    const s = this.integrator.snapshot();
+    this.sessionAh = s.ahDischarge;
+    this.sessionWh = s.whDischarge;
   }
 
   derive(v) {
@@ -109,7 +103,7 @@ class Deriver {
     const power = (packVoltage !== null && current !== null)
       ? packVoltage * current : null;
 
-    this._integrateEnergy(current, power, v.tServerMs);
+    this._integrateEnergy(current, packVoltage, v.tServerMs);
 
     const socIndicative = Math.max(
       0,

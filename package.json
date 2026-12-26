@@ -1,20 +1,24 @@
 {
   "name": "btms-dashboard",
-  "version": "1.0.0",
+  "version": "2.1.0",
   "description": "Dashboard monitoring dan proteksi baterai LiFePO4 6S untuk plant BTMS berbasis Loop Heat Pipe",
   "main": "server/server.js",
   "scripts": {
     "start": "node server/server.js",
-    "sim": "SIM=1 node server/server.js",
-    "sim:win": "set SIM=1&& node server/server.js",
-    "sim:knee": "SIM=1 SIM_START_DOD=0.93 node server/server.js",
-    "sim:08c": "SIM=1 SIM_CURRENT=17.6 node server/server.js",
-    "test:pipeline": "node tools/test-pipeline.js",
+    "sim": "node tools/run-simulator.js",
+    "sim:win": "node tools/run-simulator.js",
+    "sim:knee": "node tools/run-simulator.js knee",
+    "sim:08c": "node tools/run-simulator.js 08c",
+    "test:pipeline": "node --test \"tests/unit/*.test.js\" && node tools/test-integration.js",
     "test:mqtt": "node tools/test-mqtt-telemetry.js && node tools/test-database.js",
     "test:sim-db": "node tools/test-simulator-database.js",
     "test:csv-export": "node tools/test-csv-export.js",
     "test:protection": "node tools/test-protection.js",
-    "test:export": "node tools/test-csv-export.js && node tools/test-export.js"
+    "test:export": "node tools/test-csv-export.js && node tools/test-export.js",
+    "test:firmware": "node tools/sync-firmware.js --check && node tools/check-firmware.js",
+    "history:copy": "node tools/import-history.js",
+    "test:loopback": "node tools/test-loopback.js",
+    "test": "npm run test:pipeline && npm run test:mqtt && npm run test:protection && npm run test:sim-db && npm run test:export && npm run test:loopback"
   },
   "dependencies": {
     "better-sqlite3": "^13.0.3",
@@ -26,15 +30,17 @@
     "mqtt": "^5.16.1",
     "pdfkit": "^0.17.2",
     "serialport": "^12.0.0",
-    "socket.io": "^4.7.5"
+    "socket.io": "^4.7.5",
+    "jszip": "^3.10.2"
   },
   "engines": {
-    "node": ">=18"
+    "node": ">=22.12"
   },
   "author": "Cahyo Okto Risfian / 2042231044 — Teknik Instrumentasi FV-ITS",
   "license": "MIT",
   "devDependencies": {
     "puppeteer-core": "^24.43.1",
-    "socket.io-client": "^4.8.3"
+    "socket.io-client": "^4.8.3",
+    "mqtt-packet": "^9.0.2"
   }
 }

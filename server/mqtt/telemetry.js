@@ -81,7 +81,20 @@ class MqttTelemetryAdapter extends SessionEnergy {
     const temp = stats(cells, 'temperature');
     const mask = key => cells.reduce((m,c,i) => c[key] ? m | (1<<i) : m, 0);
     const { raw, compensated, bms, selected, method } = current;
-    const energy = this.update(measured, current.signKnown ? current : {}, voltageIna, cellSumBms, method);
+    const elapsedDevice = s.uptimeMs !== null && prev?.uptimeMs != null && !s.deviceRebooted &&
+      stamp == null && prev.useUptime && cfg.integration.timeBase === 'device';
+    const integratedAt = elapsedDevice ? prev.integratedAt + (s.uptimeMs - prev.uptimeMs) : measured;
+    this.last.integratedAt = integratedAt;
+    this.last.useUptime = stamp == null && s.uptimeMs !== null;
+    if (prev && prev.useUptime !== this.last.useUptime) this.markBreak();
+    const modelKey = [current.calibration.version,current.calibration.source,
+      current.calibration.gain,current.calibration.offsetA].join('|');
+    if (this.channels && prev && prev.modelKey !== modelKey) {
+      this.channels.compensated.markBreak();
+      if (method === 'INA_COMPENSATED') this.channels.selected.markBreak();
+    }
+    this.last.modelKey = modelKey;
+    const energy = this.update(integratedAt, current.signKnown ? current : {}, voltageIna, cellSumBms, method);
     const validity = {
       valid_ina_current:raw !== null, valid_compensated_current:compensated !== null, valid_bms_current:bms !== null,
       valid_pack_voltage:voltageIna !== null, valid_shunt_voltage:s.pack.shuntMv !== null,
@@ -95,7 +108,7 @@ class MqttTelemetryAdapter extends SessionEnergy {
       firmwareVersion:typeof p.firmware_version === 'string' ? p.firmware_version : null,
       loadVoltageV:s.canConnected !== false && p.load_voltage_valid === true && Number.isFinite(p.load_voltage_v)
         && p.load_voltage_v >= 0 && p.load_voltage_v <= cfg.validation.packVoltage.max ? p.load_voltage_v : null,
-      schemaVersion:p.schema_version ?? 1, tArduino:s.uptimeMs, tServerMs:receivedAt, measurementMs:measured,
+      schemaVersion:p.schema_version ?? 1, tArduino:s.uptimeMs, tServerMs:receivedAt, measurementMs:measured, integrationMs:integratedAt,
       canConnected:s.canConnected, canBusOff:p.can_bus_off === true ? true : p.can_bus_off === false ? false : null,
       alarmBits:s.bms.alarmBits, alarmValid:s.bms.alarmValid, warnings:s.warnings,
       flags:s.flags, cells, current, energy, validity,
@@ -115,7 +128,8 @@ class MqttTelemetryAdapter extends SessionEnergy {
       temp:{...temp, minSensor:temp.minIndex, maxSensor:temp.maxIndex},
       bms:{ online:bms !== null || s.bms.alarmValid || cellSumBms !== null, current:current.signedBms,
         alarmValid:s.bms.alarmValid, alarmBits:s.bms.alarmBits, soc:s.bms.socPct, statusBits:null,
-        tripConfirmed:p.bms_trip_confirmed === true && p.bms_trip_valid === true && s.canConnected === true,
+        tripConfirmed:p.bms_trip_confirmed === true && p.bms_trip_valid === true && s.canConnected === true &&
+          (p.discharge_mosfet_on === false || (typeof p.bms_trip_reason === 'string' && p.bms_trip_reason.trim().length>0)),
         maxDeviationV:null, tmin:null, tmax:null },
       arduinoAlarms:{ov:null,uv:null,oc:null,ot:null}, loopTimeMs:null,
       validMask:{ node:0, cell:mask('voltageValid'), temp:mask('temperatureValid'),

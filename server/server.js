@@ -77,8 +77,10 @@ const ctx = {
   getLinkStatus() {
     const info = link.getStatus();
     const input = mqttAdapter?.getStats();
-    return { ...info, database: storageError ? 'ERROR' : 'ONLINE', ...(input && {
-      lostPackets:input.lostPackets, duplicates:input.duplicates, malformed:input.rejected,
+    const communicationState = info.stale ? 'DATA_STALE' :
+      source === 'mqtt' && !info.connected ? 'MQTT_OFFLINE' : info.state;
+    return { ...info, communicationState, database: storageError ? 'ERROR' : 'ONLINE', ...(input && {
+      lostPackets:input.lostPackets, duplicates:input.duplicates, malformed:input.rejected, invalidFrames:input.rejected + input.dropped,
       dropped:input.dropped, outOfOrder:input.outOfOrder, reboots:input.reboots
     }) };
   },
@@ -237,6 +239,11 @@ if (source === 'mqtt') {
 setInterval(() => {
   const status = ctx.getLinkStatus();
   if (status.stale) { energy.markBreak(); protection.interrupt?.(); }
+  const events = protection.communication(status);
+  if (events.newEvents.length || events.closedEvents.length) {
+    persistEvents(events,hub.lastTelemetry ?? {});
+    hub.broadcastEvents(events.newEvents,events.closedEvents);
+  }
   hub.broadcastLink(status);
 }, 1000);
 

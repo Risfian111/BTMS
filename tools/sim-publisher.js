@@ -11,7 +11,7 @@
  *
  * Setiap payload SELALU bertanda "simulated": true dan device_id
  * "BTMS_SIM". Default topic = config.mqtt.simTopic. Topic telemetry
- * produksi (config.mqtt.topic) DITOLAK kecuali --allow-production-topic:
+ * produksi (config.mqtt.topic) selalu ditolak.
  * server V1 yang sedang berjalan berlangganan topic itu dan tidak
  * menyaring payload simulasi, sehingga data simulasi dapat tercampur ke
  * database eksperimen.
@@ -44,7 +44,6 @@ Opsi:
   --seed <angka>          seed bilangan acak (hasil dapat diulang)
   --state-file <path>     simpan/pulihkan state simulator
   --dry-run               cetak payload ke stdout (JSON Lines), tanpa broker
-  --allow-production-topic  izinkan publish ke topic telemetry produksi (BERBAHAYA)
   -h, --help              tampilkan bantuan ini
 `;
 
@@ -65,7 +64,6 @@ const VALUE_OPTIONS = {
 const FLAG_OPTIONS = {
   '--dry-run': 'dryRun',
   '--no-load': 'noLoad',
-  '--allow-production-topic': 'allowProductionTopic',
   '--help': 'help',
   '-h': 'help'
 };
@@ -128,9 +126,8 @@ function resolveOptions(args, cfg) {
   }
   const topic = args.topic || cfg.mqtt.simTopic;
   if (/[+#]/.test(topic)) throw new CliError('topic publish tidak boleh berisi wildcard + atau #');
-  if (topic === cfg.mqtt.topic && !args.allowProductionTopic) {
-    throw new CliError(`topic "${topic}" adalah topic telemetry PRODUKSI; server live akan mencatat data simulasi. ` +
-      'Gunakan topic simulasi (default config mqtt.simTopic) atau --allow-production-topic bila benar-benar disengaja.');
+  if ([cfg.mqtt.topic, process.env.MQTT_TOPIC].includes(topic)) {
+    throw new CliError('Topic hardware tidak boleh digunakan untuk simulasi.');
   }
   let params = {};
   if (args.params !== undefined) {
@@ -158,7 +155,6 @@ function resolveOptions(args, cfg) {
     seed: args.seed === undefined ? null : toNumber('--seed', args.seed, { integer: true, min: 0 }),
     stateFile: args.stateFile || null,
     dryRun: Boolean(args.dryRun),
-    allowProductionTopic: Boolean(args.allowProductionTopic)
   };
   return opts;
 }
@@ -184,7 +180,6 @@ function banner(opts) {
     opts.dryRun ? null : `  Topic    : ${opts.topic}`,
     `  Skenario : ${opts.scenario} | N=${opts.wirewoundCount} wirewound | interval ${opts.intervalMs} ms | SoC awal ${opts.initialSocPct} %`,
     `  Beban    : ${opts.loadAfterS === null ? 'tidak disambungkan (--no-load)' : `disambungkan setelah ${opts.loadAfterS} s`}`,
-    opts.allowProductionTopic ? '  PERINGATAN: publish ke topic PRODUKSI diizinkan (--allow-production-topic)!' : null,
     '=================================================================='
   ];
   return lines.filter((l) => l !== null).join('\n');

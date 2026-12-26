@@ -34,6 +34,9 @@ function createMqttSink({ client, topic, qos = 0, retain = false, onError }) {
   if (typeof topic !== 'string' || topic.length === 0 || /[+#]/.test(topic)) {
     throw new TypeError('topic publish harus teks tanpa wildcard');
   }
+  if ([require('../../config').get().mqtt.topic, process.env.MQTT_TOPIC].includes(topic)) {
+    throw new Error('Pengiriman simulasi ke topic hardware dilarang.');
+  }
   const stats = { published: 0, failed: 0, refused: 0 };
   const sink = (payload) => {
     if (isUnlabelledTelemetry(payload)) {

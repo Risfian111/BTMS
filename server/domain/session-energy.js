@@ -13,6 +13,7 @@ class SessionEnergy {
 
   startSession(session = {}) {
     this.metadata = session.metadata || {};
+    this.startMs = session.startedMs ?? null;
     this.final = null;
     this.rejected = 0;
     this.method = null;
@@ -62,6 +63,16 @@ class SessionEnergy {
 
   stopSession() {
     this.final = this.snapshot();
+    if (this.channels && this.startMs !== null) {
+      const {firstMs,lastMs} = this.channels.selected;
+      const endMs = Date.now();
+      const q = this.final.quality;
+      q.sessionDurationS = Math.max(0,endMs-this.startMs)/1000;
+      q.beforeFirstS = firstMs == null ? q.sessionDurationS : Math.max(0,firstMs-this.startMs)/1000;
+      q.afterLastS = lastMs == null ? 0 : Math.max(0,endMs-lastMs)/1000;
+      q.sessionCoveragePct = q.sessionDurationS > 0 ? Math.min(100,100*q.integratedDurationS/q.sessionDurationS) : null;
+      if (Math.max(q.beforeFirstS,q.afterLastS)*1000 > this.config.integration.maxGapMs) q.complete = false;
+    }
     this.channels = null;
     this.metadata = null;
     return this.final;

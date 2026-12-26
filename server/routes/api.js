@@ -91,7 +91,15 @@ function createApiRouter(ctx) {
   });
 
   router.get('/sessions', (req, res) => {
-    res.json(ctx.sessions.listSessions());
+    const q = req.query;
+    const filtered = ctx.sessions.listSessions().filter(s => {
+      const m = s.metadata || {};
+      const day = new Date(Date.parse(s.startedAt)+7*3600000).toISOString().slice(0,10);
+      return (!q.date || day === q.date) && (!q.from || day >= q.from) && (!q.to || day <= q.to) &&
+        ['wirewoundCount','cellSpacingMm','repetition'].every(k => !q[k] || String(m[k]) === q[k]) &&
+        (!q.workingFluid || [m.workingFluid, m.workingFluidCode].includes(q.workingFluid));
+    });
+    res.json(filtered);
   });
 
   // Deret waktu satu sesi (dari CSV log) untuk halaman Analisis.
@@ -198,6 +206,16 @@ function createApiRouter(ctx) {
     const session = ctx.database.getSession(req.params.id);
     if (!session) return res.status(404).json({ error: 'sesi tidak ditemukan' });
     res.json(session);
+  });
+
+  router.get('/sessions/:id/quality', (req,res) => {
+    const {id} = req.params;
+    const rows = ctx.database.queryTelemetry({sessionId:id,limit:Math.min(500, Math.max(1,Number(req.query.limit)||200)),
+      offset:Math.max(0,Number(req.query.offset)||0)});
+    res.json({total:rows.total,rows:rows.rows.map(({receivedAt,telemetry:t}) => ({
+      receivedAt,seq:t.seq,quality:t.quality ?? 'UNKNOWN',validity:t.validity ?? null,
+      warnings:t.warnings ?? [],status:t.status?.state ?? t.status?.overall ?? 'UNKNOWN'
+    }))});
   });
 
   router.get('/events', (req, res) => {

@@ -5,21 +5,45 @@
  *
  * Header metadata ditulis sebagai baris berawalan '#', sehingga tetap
  * terbaca oleh Excel, Origin, maupun pandas dengan comment='#'.
- * Tanpa metadata ini, 45 file hasil pengujian (5 jarak x 3 C-rate x 3
- * pengulangan) tidak akan bisa dibedakan lagi setelah beberapa minggu.
- *
- * Kolom vnode1..6 sengaja dipertahankan berdampingan dengan cell1..6.
- * Bila di kemudian hari ditemukan offset kalibrasi yang lebih baik,
- * seluruh file lama dapat dihitung ulang tanpa mengulang pengujian.
+ * Kolom CSV V1 dipertahankan di awal. csv_schema menjelaskan konvensi baru.
  */
 
 const fs = require('fs');
 const path = require('path');
 const log = require('../util/logger');
 
-function fmt(v, dec) {
-  if (v === null || v === undefined || !Number.isFinite(v)) return '';
-  return v.toFixed(dec);
+const { canonicalRow } = require('../export/csv-format');
+const { measurements, bit } = require('../export/measurements');
+
+function metadataLines(session, cfg) {
+  const m = session.metadata;
+  const b = cfg.battery;
+  const shunt = cfg.current.inaShunt;
+  const attrs = {
+    csv_schema:'BTMS-4', session_id:session.id, started_at:session.startedAt, experiment_id:m.experimentId,
+    load_type:m.loadType, wirewound_count:m.wirewoundCount, resistor_nominal_ohm:m.resistorNominalOhm,
+    equivalent_ohm:m.equivalentOhm, resistor_rating_w:m.resistorPowerRatingW,
+    c_rate:m.cRate, current_setpoint_a:m.currentSetpoint,
+    cell_spacing_mm:m.cellSpacingMm, working_fluid:m.workingFluid, repetition:m.repetition,
+    target_duration_min:m.targetDurationMin, operator:m.operator, notes:m.notes, cooling:m.cooling,
+    ambient_temperature_c:m.ambientTemperatureC, initial_soc_pct:m.initialSocPct,
+    battery:b.configuration+' '+b.chemistry,
+    effective_capacity_ah:b.effectiveCapacityAh, nameplate_capacity_ah:b.nominalCapacityAh,
+    shunt:'1x external shunt '+shunt.ratedCurrentA+'A/'+shunt.ratedVoltageMv+'mV',
+    current_method:'1x INA226 pack measurement, JK BMS pack current comparison, R100 onboard installed',
+    current_A:'Arus terpilih. Discharge positif dan charge negatif. Lihat current_method per sampel.',
+    voltage_method:'MQTT memakai enam tegangan sel JK secara langsung. Lihat voltage_source.',
+    compensation:m.calibration || cfg.current.r100, integration:m.integration || cfg.integration,
+    analysis:cfg.analysis, min_comparison_a:cfg.current.comparisonMinCurrentA,
+    thresholds:cfg.thresholds, expected_firmware:cfg.meta.expectedFirmware,
+    firmware:'Lihat firmware_version pada setiap baris jika dikirim perangkat.',
+    processing_version:cfg.meta.processingVersion, server:cfg.meta.serverVersion,
+    simulated:session.simulated ? 'YES — BUKAN DATA PENGUJIAN' : 'no'
+  };
+  return Object.entries(attrs).map(([key, value]) => {
+    const str = typeof value === 'object' && value !== null ? JSON.stringify(value) : String(value ?? '');
+    return '# ' + key + ' : ' + str.replace(/[\r\n\t]/g, ' ');
+  });
 }
 
 class CsvWriter {
@@ -42,7 +66,8 @@ class CsvWriter {
       'temp_min', 'temp_max', 'temp_avg', 'dv_cell',
       'bms_online', 'bms_soc', 'bms_current_A', 'bms_max_dev_V',
       'ov', 'uv', 'oc', 'ot', 'bms_trip', 'status',
-      'valid_node', 'valid_temp', 'valid_current'
+      'valid_node', 'valid_temp', 'valid_current',
+      ...Object.keys(measurements({}, {}, n)), 'alarm_bits', 'raw_mqtt_json'
     ];
   }
 
@@ -52,41 +77,11 @@ class CsvWriter {
     const dir = path.resolve(process.cwd(), this.cfg.logging.logDir);
     fs.mkdirSync(dir, { recursive: true });
 
-    const m = session.metadata;
-    const cal = this.cfg.calibration;
-    const th = this.cfg.thresholds;
     const cols = this._columns();
-
     const header = [
-      `# ${this.cfg.meta.projectName}`,
-      `# ${this.cfg.meta.student} / ${this.cfg.meta.nrp} — ${this.cfg.meta.department}`,
-      '#',
-      `# session_id       : ${session.id}`,
-      `# started_at       : ${session.startedAt}`,
-      `# c_rate           : ${m.cRate}`,
-      `# current_setpoint : ${m.currentSetpoint} A`,
-      `# cell_spacing_mm  : ${m.cellSpacingMm}`,
-      `# working_fluid    : ${m.workingFluid}`,
-      `# repetition       : ${m.repetition} of ${this.cfg.testPlan.repetitions}`,
-      `# target_duration  : ${m.targetDurationMin} min`,
-      `# operator         : ${m.operator || '-'}`,
-      `# notes            : ${(m.notes || '-').replace(/\r?\n/g, ' ')}`,
-      '#',
-      `# battery          : ${this.cfg.battery.configuration} ` +
-        `${this.cfg.battery.chemistry} ${this.cfg.battery.capacityAh} Ah`,
-      '# shunt            : 6x 100A/75mV terpasang seri (redundan)',
-      '# current_method   : median dari 6 kanal INA226',
-      '# voltage_method   : pengurangan tegangan simpul, terkalibrasi',
-      `# calib_offset_V   : [${cal.nodeOffsetV.join(',')}]`,
-      `# calib_offset_A   : [${cal.currentOffsetA.join(',')}]`,
-      `# uncertainty_dv_V : ${this.cfg.derived.deltaVUncertainty.toFixed(4)}`,
-      `# thresholds       : OV=${th.cellOverVoltage} UV=${th.cellUnderVoltage} ` +
-        `OC=${th.overCurrent} OT=${th.overTemperature}`,
-      `# firmware         : ${this.cfg.meta.expectedFirmware}  ` +
-        `server: ${this.cfg.meta.serverVersion}`,
-      `# simulated        : ${session.simulated ? 'YES — BUKAN DATA PENGUJIAN' : 'no'}`,
-      `# columns          : ${cols.length}`,
-      cols.join(',')
+      '# ' + this.cfg.meta.projectName,
+      '# ' + this.cfg.meta.student + ' / ' + this.cfg.meta.nrp + ' — ' + this.cfg.meta.department,
+      ...metadataLines(session, this.cfg), '# columns : ' + cols.length, cols.join(',')
     ].join('\n');
 
     // Jangan menambah baris pada sesi lama, termasuk sisa percobaan start
@@ -121,42 +116,22 @@ class CsvWriter {
   write(d, status, elapsedSec) {
     if (this.fd === null) throw new Error('CSV sesi belum dibuka');
 
-    const cells = d.cells;
+    const { cells, pack:p, temp:t, bms, validMask:mask } = d;
+    const alarm = key => {
+      const param = status.parameters?.[key];
+      return param?.hasData === false || param?.state == null ? null : bit(param.state === 'ALARM');
+    };
     const row = [
-      new Date(d.tServerMs).toISOString(),
-      elapsedSec.toFixed(1),
-      d.seq,
-      ...cells.map((c) => fmt(c.nodeVoltage, 4)),
-      ...cells.map((c) => fmt(c.voltage, 4)),
-      ...cells.map((c) => fmt(c.temperature, 2)),
-      fmt(d.pack.voltage, 4),
-      fmt(d.pack.current, 3),
-      fmt(d.pack.currentSpread, 3),
-      fmt(d.pack.power, 2),
-      fmt(d.pack.ahSession, 4),
-      fmt(d.pack.whSession, 3),
-      fmt(d.pack.ahArduino, 4),
-      fmt(d.pack.socIndicative, 2),
-      fmt(d.temp.min, 2),
-      fmt(d.temp.max, 2),
-      fmt(d.temp.avg, 2),
-      fmt(d.voltage.delta, 4),
-      d.bms.online ? 1 : 0,
-      d.bms.soc === null ? '' : d.bms.soc,
-      fmt(d.bms.current, 2),
-      fmt(d.bms.maxDeviationV, 4),
-      status.parameters.ov.state === 'ALARM' ? 1 : 0,
-      status.parameters.uv.state === 'ALARM' ? 1 : 0,
-      status.parameters.oc.state === 'ALARM' ? 1 : 0,
-      status.parameters.ot.state === 'ALARM' ? 1 : 0,
-      status.bmsTripped ? 1 : 0,
-      status.overall,
-      d.validMask.node,
-      d.validMask.temp,
-      d.validMask.current
+      new Date(d.tServerMs).toISOString(), elapsedSec, d.seq,
+      ...cells.map(c => c.nodeVoltage), ...cells.map(c => c.voltage), ...cells.map(c => c.temperature),
+      p.voltage, p.current, p.currentSpread, p.power, p.ahSession, p.whSession, p.ahArduino, p.socIndicative,
+      t.min, t.max, t.avg, d.voltage.delta,
+      bit(bms.online), bms.soc, bms.current, bms.maxDeviationV,
+      ...['ov','uv','oc','ot'].map(alarm), bit(status.bmsTripped), status.overall,
+      mask.node, mask.temp, mask.current,
+      ...Object.values(measurements(d, status, this.n)), d.alarmBits, d.rawPayload
     ];
-
-    fs.writeFileSync(this.fd, row.join(',') + '\n');
+    fs.writeFileSync(this.fd, canonicalRow(row) + '\n');
     this.rows++;
   }
 
@@ -170,12 +145,11 @@ class CsvWriter {
       'current_flowing,acknowledged,note'
     ];
     for (const e of events) {
-      lines.push([
+      lines.push(canonicalRow([
         e.id, e.tStart, e.tEnd || '', e.type, e.source, e.parameter,
         e.target || '', e.actual === null ? '' : e.actual, e.unit, e.threshold,
-        e.currentFlowing ? 1 : 0, e.acknowledged ? 1 : 0,
-        `"${(e.note || '').replace(/"/g, "'")}"`
-      ].join(','));
+        bit(e.currentFlowing), bit(e.acknowledged), e.note
+      ]));
     }
     fs.writeFileSync(file, lines.join('\n') + '\n', { flag: 'wx' });
     return file;
@@ -190,12 +164,11 @@ class CsvWriter {
     const lines = ['timestamp,v_ina226,v_reference,v_error_pct,' +
                    'i_ina226,i_reference,i_error_pct,note'];
     for (const r of records) {
-      lines.push([
+      lines.push(canonicalRow([
         r.timestamp,
-        fmt(r.vIna, 4), fmt(r.vRef, 4), fmt(r.vErrorPct, 3),
-        fmt(r.iIna, 3), fmt(r.iRef, 3), fmt(r.iErrorPct, 3),
-        `"${(r.note || '').replace(/"/g, "'")}"`
-      ].join(','));
+        r.vIna, r.vRef, r.vErrorPct,
+        r.iIna, r.iRef, r.iErrorPct, r.note
+      ]));
     }
     fs.writeFileSync(file, lines.join('\n') + '\n', { flag: 'wx' });
     return file;

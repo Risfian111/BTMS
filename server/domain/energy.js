@@ -10,7 +10,7 @@
  *   E_discharge = integral( V(t) * max(-I(t), 0) dt ) / 3600   [Wh]
  *   E_charge    = integral( V(t) * max( I(t), 0) dt ) / 3600   [Wh]
  *
- * Konvensi tanda sistem: DISCHARGE NEGATIF, CHARGE POSITIF.
+ * Konvensi internal V2 (dikonversi di session-energy.js): DISCHARGE NEGATIF, CHARGE POSITIF.
  *
  * Aturan integritas data (sengaja ketat):
  *   - Nilai null/NaN TIDAK PERNAH dianggap nol. Interval yang salah satu
