@@ -16,8 +16,10 @@ Jalankan dari folder proyek. Data simulasi diberi tanda dan disimpan terpisah.
 ```powershell
 cd aplikasi\battery_monitoring_app
 flutter pub get
-flutter run -d windows      # atau -d chrome
+flutter run -d chrome
 ```
+
+Untuk aplikasi desktop, gunakan `flutter run -d windows`. Perintah ini memerlukan Visual Studio dengan paket **Desktop development with C++**.
 
 Untuk ponsel Android, pasang Android SDK command-line tools dan setujui lisensinya dengan `flutter doctor --android-licenses`, lalu jalankan `flutter run` dengan ponsel tersambung.
 

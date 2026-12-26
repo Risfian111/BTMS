@@ -4,7 +4,7 @@ Aplikasi pemantau baterai BTMS-LHP untuk ponsel dan desktop. Aplikasi membaca se
 
 ```powershell
 flutter pub get
-flutter run -d windows
+flutter run -d chrome
 ```
 
 - Cara menjalankan dan mengisi alamat server: [flutter-run-guide.md](../../docs/flutter-run-guide.md)

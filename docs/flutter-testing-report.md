@@ -7,7 +7,9 @@ Diperiksa pada 26 Desember 2026 dengan Flutter 3.41.4 di Windows 11.
 | `flutter analyze` | Tidak ada temuan |
 | `flutter test` | 10 uji lulus |
 | Tampilan halaman pada ukuran ponsel | Kelima halaman termuat tanpa luapan (uji widget) |
-| Pemasangan pada ponsel Android | **Belum diuji** |
+| `flutter build web` | Berhasil |
+| Aplikasi desktop Windows | **Belum dibangun**, memerlukan Visual Studio |
+| Pemasangan pada ponsel Android | **Belum diuji**, memerlukan Android SDK command-line tools |
 | Koneksi ke perangkat nyata | **Belum diuji** |
 
 Cakupan uji:
