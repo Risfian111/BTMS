@@ -139,7 +139,8 @@ class _ShellState extends State<Shell> {
       return s == null ? 'Data tertunda' : 'Data terakhir $s dtk lalu';
     }
     final cfg = c.config;
-    return cfg?.configuration != null ? '${cfg!.chemistry} · ${cfg.configuration} · ${cfg.capacityAh?.toStringAsFixed(0)} Ah' : 'Live';
+    if (cfg?.configuration == null) return 'Live';
+    return [cfg!.chemistry, cfg.configuration, if (cfg.capacityAh != null) '${cfg.capacityAh!.toStringAsFixed(0)} Ah'].whereType<String>().join(' · ');
   }
 
   Widget _connectionPill() {

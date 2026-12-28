@@ -1,3 +1,5 @@
+// ARSIP firmware serial v1.3. Konfigurasi enam INA226 dan port berbeda
+// dari perangkat CAN aktual. Gunakan BTMS_Mega_R100_REV5 untuk perangkat ini.
 /* ============================================================================
    BTMS-LHP  |  Battery Monitoring & Annunciation
    Arduino Mega 2560 + 6x INA226 (TCA9548A) + 6x NTC + Nextion + SD + JK BMS

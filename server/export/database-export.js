@@ -12,7 +12,11 @@
 const { createWorkbook, writeTable, writeSummarySheet, localDate, tzLabel, safeFileName, stamp } = require('./xlsx');
 const { formatRow, encodeExcelCsv } = require('./csv-format');
 
-const BATCH = 1000;
+const { measurements } = require('./measurements');
+
+// Satu batch menahan event loop sekitar 0,1 s. Nilai lebih besar menunda
+// penerimaan data dan penilaian alarm selama ekspor.
+const BATCH = 250;
 
 function headers(cellCount) {
   const perCell = [];
@@ -25,7 +29,7 @@ function headers(cellCount) {
     'cell_v_min', 'cell_v_min_idx', 'cell_v_max', 'cell_v_max_idx', 'dv_cell_V',
     'temp_min_C', 'temp_min_idx', 'temp_max_C', 'temp_max_idx', 'temp_avg_C',
     'status', 'bms_trip', 'alarm_bits', 'valid',
-    ...perCell
+    ...perCell, ...Object.keys(measurements({}, {}, cellCount))
   ];
 }
 
@@ -46,7 +50,7 @@ function rowValues(r, cellCount) {
     t.voltage.min, t.voltage.minCell, t.voltage.max, t.voltage.maxCell, t.voltage.delta,
     t.temp.min, t.temp.minSensor, t.temp.max, t.temp.maxSensor, t.temp.avg,
     t.status.overall, t.status.bmsTripped ? 1 : 0, t.alarmBits, t.pack.valid ? 1 : 0,
-    ...perCell
+    ...perCell, ...Object.values(measurements(t, t.status, cellCount))
   ];
 }
 
@@ -93,10 +97,12 @@ async function writeDatabaseXlsx(stream, { database, filter, info, cellCount, is
     sections: [
       { heading: 'Filter', rows: filterRows(filter, info) },
       { heading: 'Keterangan ekspor', rows: [
-        ['Waktu', `waktu_lokal dalam ${tzLabel()} (zona waktu server); timestamp_utc = nilai asli UTC.`],
+        ['Waktu', `waktu_lokal dalam ${tzLabel()} (Asia/Jakarta); timestamp_utc = nilai asli UTC.`],
         ['Kolom *_valid', '1 = valid, 0 = tidak valid, kosong = tidak tercatat'],
+        ['current_method kosong', 'Sampel dari versi 1.x, disalin apa adanya. current_A adalah arus INA226 mentah dengan tanda asli dan ' +
+          'tidak dapat digabung langsung dengan sampel baru. Gunakan pengolahan ulang per sesi.'],
         ['soc_estimasi_pct', 'Estimasi dari muatan sesi, bukan SoC BMS.'],
-        ['alarm_bits', 'Nilai mentah; arti tiap bit belum dipetakan.'],
+        ['alarm_bits', 'Register alarm JK BMS apa adanya. Arti bit mengikuti alarms.bmsAlarmBits pada config/system.json dan perlu dicocokkan dengan dokumen JK BMS.'],
         ['Warna header', 'Biru = nilai numerik · Hijau = waktu · Abu-abu = teks/status']
       ] }
     ]

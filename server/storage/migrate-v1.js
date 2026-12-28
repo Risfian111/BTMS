@@ -75,8 +75,7 @@ function migrateV1(file, { createSchema, insertSample }) {
   const backup = freePath(file.replace(/\.sqlite$/, '') + '.v1-backup.sqlite');
   fs.renameSync(file, backup);
 
-  const tmp = `${file}.migrating`;
-  try { fs.unlinkSync(tmp); } catch { /* tidak ada */ }
+  const tmp = file + '.' + require('node:crypto').randomUUID() + '.migrating';
 
   let fresh;
   let old;
@@ -125,7 +124,7 @@ function migrateV1(file, { createSchema, insertSample }) {
     const flush = fresh.transaction((items) => {
       for (const r of items) {
         const t = parse(r.telemetry_json);
-        if (!t) { skipped++; continue; }
+        if (!t) throw new Error('Telemetri lama rusak, migrasi dibatalkan pada sampel ' + r.id);
         t.deviceId = t.deviceId ?? r.device_id ?? null;
         t.tServerMs = t.tServerMs ?? Date.parse(r.received_at);
         t.seq = t.seq ?? r.sequence;
@@ -158,7 +157,7 @@ function migrateV1(file, { createSchema, insertSample }) {
     fresh.transaction(() => {
       for (const e of old.prepare('SELECT session_id, event_json FROM protection_events').all()) {
         const ev = parse(e.event_json);
-        if (!ev?.id || !ev.tStart) continue;
+        if (!ev?.id || !ev.tStart) throw new Error('Event lama rusak, migrasi dibatalkan');
         if (!knownSessions.has(e.session_id)) {
           ensureSession.run(e.session_id, Date.parse(ev.tStart), 0);
           knownSessions.add(e.session_id);

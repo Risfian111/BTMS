@@ -19,11 +19,12 @@ export function freshness() {
   const age = state.lastRxAt ? Math.max(0, Date.now() - state.lastRxAt) : null;
   if (!state.socketConnected) return { kind: "offline", age };
   if (age === null) return { kind: "waiting", age };
-  if (state.link?.stale || age > STALE_MS) return { kind: "stale", age };
+  if (state.link?.stale || (state.link?.state && state.link.state !== "ONLINE") ||
+      age > (state.config?.alarms?.staleAfterMs ?? STALE_MS)) return { kind: "stale", age };
   return { kind: "live", age };
 }
 
-function ago(ms) {
+export function ago(ms) {
   const sec = Math.round(ms / 1000);
   if (sec < 60) return `${sec} dtk`;
   if (sec < 3600) return `${Math.round(sec / 60)} mnt`;
@@ -35,9 +36,12 @@ function sourceName(link) {
   return link?.transport === "mqtt" ? "MQTT" : "Serial";
 }
 
+const brokerDown = (link) => link?.transport === "mqtt" && link.connected === false;
+
 function waitingLabel(link) {
   if (link?.state === "SEARCHING") return "Mencari perangkat";
   if (link?.state === "CONNECTING") return link.transport === "mqtt" ? "Menghubungkan broker" : "Menghubungkan";
+  if (brokerDown(link)) return "Broker MQTT terputus";
   if (link?.transport === "mqtt") return "Menunggu data MQTT";
   return "Menunggu data";
 }
@@ -91,7 +95,7 @@ export function renderFreshness() {
       banner.querySelector(".icon").textContent = f.kind === "offline" ? "cloud_off" : "history";
       setText2(banner.querySelector("span:last-child"), f.kind === "offline"
         ? `Koneksi ke server terputus. Nilai di layar adalah data terakhir (${clock(t)}), bukan kondisi terkini.`
-        : `Tidak ada data baru sejak ${clock(t)}. Nilai di layar bukan kondisi terkini.`);
+        : `${brokerDown(link) ? "Broker MQTT terputus. " : ""}Tidak ada data baru sejak ${clock(t)}. Nilai di layar bukan kondisi terkini.`);
     }
   }
   return f;

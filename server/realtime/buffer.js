@@ -33,10 +33,20 @@ class SampleBuffer {
       t: d.tServerMs,
       cv: d.cells.map((c) => c.voltage),
       ct: d.cells.map((c) => c.temperature),
+      tr: d.cells.map((c) => c.temperatureRaw ?? null),
+      tf: d.cells.map((c) => c.temperatureFiltered ?? null),
       pv: d.pack.voltage,
+      vi: d.pack.voltageIna,
+      vb: d.pack.cellSumBms,
       pi: d.pack.current,
+      // Ketiga kanal arus memakai konvensi yang sama: discharge positif.
+      ia: d.current?.rawNormalized,
+      ie: d.current?.compensatedNormalized,
+      ib: d.current?.bms,
       pw: d.pack.power,
       ah: d.pack.ahSession,
+      wh: d.pack.whSession,
+      dt: d.temp.delta,
       soc: d.pack.socIndicative,
       tmin: d.temp.min,
       tmax: d.temp.max,
@@ -65,7 +75,7 @@ class SampleBuffer {
     const out = {};
 
     for (const key of keys) {
-      const m = key.match(/^(cv|ct)(\d)$/);
+      const m = key.match(/^(cv|ct|tr|tf)(\d)$/);
       let points;
       if (m) {
         const idx = Number(m[2]);
@@ -83,24 +93,21 @@ class SampleBuffer {
     return { count: source.length, series: out };
   }
 
+  _seriesKeys() {
+    return [
+      'pv', 'vi', 'vb', 'pi', 'ia', 'ie', 'ib', 'pw', 'ah', 'wh', 'soc', 'tmin', 'tmax', 'tavg', 'dv', 'dt',
+      ...['cv', 'ct', 'tr', 'tf'].flatMap(key => Array.from({ length: this.n }, (_, i) => key + i))
+    ];
+  }
+
   /** Data untuk klien baru: jendela live penuh resolusi. */
   liveSnapshot() {
-    const keys = [
-      'pv', 'pi', 'pw', 'soc', 'tmin', 'tmax', 'tavg', 'dv',
-      ...Array.from({ length: this.n }, (_, i) => `cv${i}`),
-      ...Array.from({ length: this.n }, (_, i) => `ct${i}`)
-    ];
-    return this.series(keys, { windowSec: this.cfg.chart.liveWindowSec });
+    return this.series(this._seriesKeys(), { windowSec: this.cfg.chart.liveWindowSec });
   }
 
   /** Data sesi penuh, diringkas agar chart tetap ringan. */
   fullSnapshot() {
-    const keys = [
-      'pv', 'pi', 'pw', 'soc', 'tmin', 'tmax', 'tavg', 'dv',
-      ...Array.from({ length: this.n }, (_, i) => `cv${i}`),
-      ...Array.from({ length: this.n }, (_, i) => `ct${i}`)
-    ];
-    return this.series(keys, { downsampleTo: this.cfg.chart.downsampleTarget });
+    return this.series(this._seriesKeys(), { downsampleTo: this.cfg.chart.downsampleTarget });
   }
 
   size() {

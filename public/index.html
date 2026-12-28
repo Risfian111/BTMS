@@ -4,13 +4,11 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Battery Monitoring</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet">
-  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@20..24,400,0..1,0&display=block" rel="stylesheet">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%23257de0'/%3E%3Cpath d='M17.5 5 8 18h6.5L13.5 27 24 13.5h-7z' fill='%23fff'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/css/fonts.css">
   <link rel="stylesheet" href="/css/app.css">
   <script>document.documentElement.dataset.theme = localStorage.getItem("theme") || "light";</script>
-  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.9/dist/chart.umd.min.js"></script>
+  <script src="/vendor/chart.umd.js"></script>
   <script src="/socket.io/socket.io.js"></script>
 </head>
 <body>
@@ -32,7 +30,7 @@
       <a href="#database" data-page="database"><span class="icon">database</span><span>Database</span></a>
     </nav>
     <div class="sidebar-foot">
-      <div class="pack-chip"><span class="icon">battery_charging_full</span><div><b id="packDescriptor">LiFePO₄ · 6S</b><small id="packCapacity">30 Ah</small></div></div>
+      <div class="pack-chip"><span class="icon">battery_charging_full</span><div><b id="packDescriptor">LiFePO₄ · 6S1P</b><small id="packCapacity">Menunggu konfigurasi</small></div></div>
     </div>
   </aside>
 
@@ -54,6 +52,7 @@
     <div id="noticeBar" class="notice" hidden><span class="icon sm">info</span><span></span><button class="icon-btn sm" aria-label="Tutup">✕</button></div>
     <div id="staleBanner" class="notice stale-banner" role="status" hidden><span class="icon sm">history</span><span></span></div>
     <div id="tripBanner" class="trip-banner" hidden><span class="icon">gpp_bad</span><strong id="tripBannerTitle">BMS TRIP</strong><span></span></div>
+    <div id="sensorBanner" class="notice" role="status" hidden><span class="icon sm">sensors_off</span><span></span></div>
 
     <main>
       <!-- ============ RINGKASAN ============ -->
@@ -65,7 +64,7 @@
             <canvas class="spark" id="sparkPv"></canvas>
           </article>
           <article class="kpi-card" data-metric="pi">
-            <div class="kpi-head"><span class="kpi-icon aqua"><span class="icon">swap_vert</span></span><span>Arus</span><em id="currentMode" class="tag">--</em></div>
+            <div class="kpi-head"><span class="kpi-icon aqua"><span class="icon">swap_vert</span></span><span id="packCurrentLabel">Arus</span><em id="currentMode" class="tag">--</em></div>
             <div class="kpi-value"><strong id="packCurrent">--</strong><small>A</small></div>
             <canvas class="spark" id="sparkPi"></canvas>
           </article>
@@ -81,6 +80,7 @@
           </article>
         </div>
 
+        <div class="stat-strip five" id="ovMeasures"></div>
         <div class="grid-main">
           <article class="card">
             <div class="card-head">
@@ -98,7 +98,7 @@
           </article>
 
           <article class="card soc-card">
-            <div class="card-head"><h3>SoC Estimasi</h3><span class="tag warn" id="socNote" title="Bukan SoC dari BMS. Payload tidak mengirim SoC BMS.">bukan SoC BMS</span></div>
+            <div class="card-head"><h3>SoC Estimasi</h3><span class="tag warn" id="socNote">Menunggu data</span></div>
             <div class="ring" id="socRing" style="--p:0">
               <div><strong id="soc">--</strong><small>%</small></div>
             </div>
@@ -107,7 +107,7 @@
               <div><span>Energi sesi</span><b id="ovWh">-- Wh</b></div>
               <div><span>Selisih sel (ΔV)</span><b id="deltaV">-- mV</b></div>
             </div>
-            <p class="hint" id="socHint">Dihitung dari muatan (Ah) sesi terhadap kapasitas 30 Ah, dengan anggapan baterai 100% saat sesi dimulai.</p>
+            <p class="hint" id="socHint">SoC awal diperlukan untuk estimasi berbasis muatan sesi.</p>
           </article>
         </div>
 
@@ -124,15 +124,21 @@
           <div class="card-head"><h3>Status Proteksi</h3><a href="#protection" class="link">Detail <span class="icon sm">chevron_right</span></a></div>
           <div class="prot-row" id="ovProtRow"></div>
         </article>
+        <article class="card">
+          <div class="card-head"><h3>Diagnostik Komunikasi</h3><span id="dataAge" class="chip">--</span></div>
+          <div class="summary-grid compact" id="diagnostics"></div>
+          <ul id="qualityNotes" class="note-list"></ul>
+        </article>
       </section>
 
       <!-- ============ SEL ============ -->
       <section id="page-cells" class="page">
-        <div class="stat-strip">
-          <div><span>Pack</span><b id="cellPagePack">--</b></div>
-          <div><span>ΔV</span><b id="cellPageDelta">--</b></div>
-          <div><span>Rata-rata</span><b id="cellDeviationSummary">--</b></div>
-          <div><span>Status</span><b id="cellPageState">--</b></div>
+        <div class="stat-strip five">
+          <div><span>Pack INA226</span><b id="cellPagePack">--</b><small class="muted" id="cellPagePackNote"></small></div>
+          <div><span>Pack JK BMS</span><b id="cellPageBms">--</b><small class="muted">jumlah enam sel</small></div>
+          <div><span>Selisih INA226 − JK</span><b id="cellPagePackDelta">--</b><small class="muted" id="cellPagePackDeltaNote"></small></div>
+          <div><span>ΔV antar sel</span><b id="cellPageDelta">--</b><small class="muted" id="cellPageDeltaNote"></small></div>
+          <div><span>Rata-rata sel</span><b id="cellDeviationSummary">--</b><small class="muted" id="cellStats"></small></div>
         </div>
         <div id="cellPageCards" class="cell-row big"></div>
         <div class="bar-key" data-bar-key></div>
@@ -151,28 +157,55 @@
           </article>
         </div>
         <article class="card table-card">
-          <div class="card-head"><h3>Data Per Sel</h3></div>
-          <div class="table-scroll"><table class="table"><thead><tr><th>Sel</th><th class="num">Tegangan</th><th class="num">Δ rata-rata</th><th class="num">BMS</th><th class="num">Suhu</th><th>Status</th></tr></thead><tbody id="cellTable"></tbody></table></div>
+          <div class="card-head"><h3>Data per Sel</h3><span class="muted" id="cellPageState"></span></div>
+          <div class="table-scroll"><table class="table"><thead><tr><th>Sel</th><th class="num">Tegangan</th><th class="num">Δ rata-rata</th><th class="num">Δ awal</th><th class="num">Sag</th><th class="num">Pemulihan</th><th class="num">Suhu</th><th>Status</th></tr></thead><tbody id="cellTable"></tbody></table></div>
+          <p class="hint">Sag dihitung dari tegangan sebelum beban aktif. Pemulihan memakai tegangan terakhir berbeban. Nilai kosong bila data pembanding tidak tersedia.</p>
+        </article>
+        <article class="card">
+          <div class="card-head"><h3>Ketidakseimbangan Sel</h3><span class="muted">tegangan sel tertinggi − terendah</span></div>
+          <div class="chart-box"><canvas id="imbalanceChart"></canvas></div>
         </article>
       </section>
 
       <!-- ============ DAYA ============ -->
       <section id="page-power" class="page">
+        <div class="grid-2">
+          <article class="card ac-card">
+            <div class="card-head"><h3>AC01 — INA226 EST</h3><span class="tag warn" id="calStatus">UNKNOWN</span></div>
+            <div class="kpi-value"><strong id="ac01">--</strong><small>A</small><em class="tag" id="ac01Mode">--</em></div><p class="hint" id="ac01Note"></p>
+          </article>
+          <article class="card ac-card">
+            <div class="card-head"><h3>AC02 — JK BMS</h3><span class="tag">Pembanding</span></div>
+            <div class="kpi-value"><strong id="ac02">--</strong><small>A</small><em class="tag" id="ac02Mode">--</em></div><p class="hint" id="ac02Note"></p>
+          </article>
+        </div>
+        <article class="card">
+          <div class="card-head"><h3>Diagnostik Arus</h3><span id="currentBasis" class="chip">--</span></div>
+          <div class="summary-grid compact" id="currentDiagnostics"></div>
+          <p class="hint" id="deviationNote"></p>
+        </article>
         <div class="kpi-row six">
           <article class="kpi-card mini"><span id="pVoltageLabel">Tegangan</span><div class="kpi-value"><strong id="pVoltage">--</strong><small>V</small></div></article>
-          <article class="kpi-card mini"><span>Arus</span><div class="kpi-value"><strong id="pCurrent">--</strong><small>A</small></div></article>
-          <article class="kpi-card mini"><span>Daya</span><div class="kpi-value"><strong id="pPower">--</strong><small>W</small></div></article>
+          <article class="kpi-card mini"><span id="pCurrentLabel">Arus</span><div class="kpi-value"><strong id="pCurrent">--</strong><small>A</small></div></article>
+          <article class="kpi-card mini"><span id="pPowerLabel">Daya</span><div class="kpi-value"><strong id="pPower">--</strong><small>W</small></div></article>
           <article class="kpi-card mini"><span>Muatan</span><div class="kpi-value"><strong id="pAh">--</strong><small>Ah</small></div></article>
           <article class="kpi-card mini"><span>Energi</span><div class="kpi-value"><strong id="pWh">--</strong><small>Wh</small></div></article>
           <article class="kpi-card mini"><span title="Estimasi dari muatan sesi; bukan SoC dari BMS">SoC estimasi sesi</span><div class="kpi-value"><strong id="pSoc">--</strong><small>%</small></div></article>
         </div>
+        <article class="card">
+          <div class="card-head"><h3>Discharge dan Integrasi</h3><a href="#session" class="link">Pengaturan sesi <span class="icon sm">chevron_right</span></a></div>
+          <div class="summary-grid compact" id="energyDiagnostics"></div>
+          <p class="hint" id="dischargeNote"></p>
+        </article>
         <div class="grid-2">
           <article class="card">
-            <div class="card-head"><h3>Tegangan</h3><div class="seg" data-window-group="power"><button data-window="60000" class="on">1m</button><button data-window="300000">5m</button><button data-window="900000">15m</button></div></div>
+            <div class="card-head"><h3>Tegangan Pack</h3><div class="seg" data-window-group="power"><button data-window="60000" class="on">1m</button><button data-window="300000">5m</button><button data-window="900000">15m</button></div></div>
+            <div class="legend" id="powerVLegend"></div>
             <div class="chart-box"><canvas id="powerVChart"></canvas></div>
           </article>
           <article class="card">
-            <div class="card-head"><h3>Arus</h3></div>
+            <div class="card-head"><h3>Arus Pack</h3><span class="muted">discharge positif, charge negatif</span></div>
+            <div class="legend" id="powerILegend"></div>
             <div class="chart-box"><canvas id="powerIChart"></canvas></div>
           </article>
           <article class="card">
@@ -180,20 +213,19 @@
             <div class="chart-box"><canvas id="powerPChart"></canvas></div>
           </article>
           <article class="card">
-            <div class="card-head"><h3>Energi Sesi</h3><span class="chip" id="powerSessionBadge">Tidak ada sesi</span></div>
-            <div class="chart-box"><canvas id="powerEChart"></canvas><div class="chart-empty" id="powerEEmpty"><div><span class="icon">play_circle</span><p>Mulai sesi untuk merekam energi</p><a href="#session" class="btn sm">Ke halaman Sesi</a></div></div></div>
+            <div class="card-head"><h3>Integrasi Sesi</h3><div class="card-tools"><span class="chip" id="powerSessionBadge">Tidak ada sesi</span><div class="seg" id="energyMetricSeg"><button data-metric="wh" class="on">Energi</button><button data-metric="ah">Muatan</button></div></div></div>
+            <div class="chart-box"><canvas id="powerEChart"></canvas><div class="chart-empty" id="powerEEmpty"><div><span class="icon">play_circle</span><p>Mulai sesi untuk menghitung muatan dan energi</p><a href="#session" class="btn sm">Ke halaman Sesi</a></div></div></div>
           </article>
         </div>
       </section>
 
-      <!-- ============ PROTEKSI ============ -->
       <!-- ============ TERMAL ============ -->
       <section id="page-thermal" class="page">
         <div class="stat-strip five">
           <div><span>Suhu maks</span><b id="thMax">--</b><small class="muted" id="thMaxSensor"></small></div>
           <div><span>Suhu min</span><b id="thMin">--</b><small class="muted" id="thMinSensor"></small></div>
-          <div><span>ΔT antar sel</span><b id="thDelta">--</b><small class="muted">keseragaman</small></div>
-          <div><span>Rata-rata</span><b id="thAvg">--</b></div>
+          <div><span>ΔT antar sel</span><b id="thDelta">--</b><small class="muted" id="thDeltaNote">keseragaman</small></div>
+          <div><span>Rata-rata</span><b id="thAvg">--</b><small class="muted" id="thValid"></small></div>
           <div><span>Batas OT</span><b id="thLimit">--</b><small class="muted" id="thMargin"></small></div>
         </div>
         <article class="card">
@@ -208,7 +240,8 @@
           <article class="card">
             <div class="card-head">
               <h3>Tren Suhu Sel</h3>
-              <div class="seg" id="thWindowSeg"><button data-window="60000" class="on">1m</button><button data-window="300000">5m</button><button data-window="900000">15m</button></div>
+              <div class="card-tools"><div class="seg" id="temperatureMode" aria-label="Jenis pembacaan"><button data-mode="ct" class="on">Valid</button><button data-mode="tr">Mentah</button><button data-mode="tf">Filter</button></div>
+              <div class="seg" id="thWindowSeg"><button data-window="60000" class="on">1m</button><button data-window="300000">5m</button><button data-window="900000">15m</button></div></div>
             </div>
             <div class="legend" id="thLegend"></div>
             <div class="chart-box"><canvas id="thTrendChart"></canvas></div>
@@ -218,15 +251,23 @@
             <div class="chart-box legend-offset"><canvas id="thDeltaChart"></canvas></div>
           </article>
         </div>
+        <article class="card table-card">
+          <div class="card-head"><h3>Kualitas Sensor NTC</h3><span class="chip" id="alarmTemperature">--</span></div>
+          <div class="table-scroll"><table class="table"><thead><tr><th>NTC</th><th class="num">Mentah °C</th><th class="num">Valid °C</th><th class="num">Filter °C</th><th class="num">Kenaikan °C</th><th class="num">°C/s</th><th class="num">Valid / gagal</th><th>Status</th><th>Diagnostik</th></tr></thead><tbody id="thermalTable"></tbody></table></div>
+          <p class="hint">Kolom mentah memuat angka yang dikirim perangkat, termasuk yang ditolak. Suhu maks, min, rata-rata, dan ΔT hanya memakai kolom valid. Alarm suhu memakai pembacaan sebelum filter.</p>
+          <p class="hint" id="ntcCalibration" hidden></p>
+        </article>
       </section>
 
+      <!-- ============ PROTEKSI ============ -->
       <section id="page-protection" class="page">
         <div class="hero-status" id="protHero">
           <span class="icon xl">verified_user</span>
           <div><small>Status sistem</small><strong id="protectionPageState">Menunggu data</strong></div>
           <div class="hero-stats">
             <div><b id="protectionAlarmCount">0</b><span>Alarm aktif</span></div>
-            <div><b id="protectionTripCount">0</b><span>Trip BMS</span></div>
+            <div><b id="protectionFaultCount">0</b><span>Gangguan aktif</span></div>
+            <div><b id="protectionTripCount">0</b><span>Kejadian trip</span></div>
             <div><b id="protectionChannelCount">--</b><span>Sel valid</span></div>
           </div>
         </div>
@@ -236,23 +277,23 @@
             <div><span>Deteksi trip</span><b id="bmsTripMode">--</b><small class="muted" id="bmsTripModeNote"></small></div>
             <div><span>Status trip</span><b id="bmsTripState">--</b><small class="muted" id="bmsTripStateNote"></small></div>
             <div><span>Arus BMS</span><b id="bmsCurrent">--</b><small class="muted" id="bmsCurrentNote"></small></div>
-            <div><span>alarm_bits (mentah)</span><b id="bmsAlarmBits">--</b><small class="muted" id="bmsAlarmBitsNote"></small></div>
+            <div><span>Alarm JK BMS</span><b id="bmsAlarmBits">--</b><small class="muted" id="bmsAlarmBitsNote"></small></div>
             <div><span>SoC BMS</span><b id="bmsSoc">--</b><small class="muted" id="bmsSocNote"></small></div>
           </div>
-          <p class="hint">ALARM = ambang dashboard terlampaui (dihitung server dari data sensor). BMS TRIP = BMS memutus arus; hanya pasti bila dilaporkan BMS, selain itu ditandai “perkiraan”.</p>
+          <p class="hint">Pemutusan fisik dilakukan JK BMS. Dashboard hanya memantau dan mencatat. Trip disebut terkonfirmasi bila perangkat mengirim status MOSFET atau penyebabnya dari JK BMS.</p>
         </article>
         <div class="prot-grid" id="protGrid"></div>
         <article class="card table-card">
           <div class="card-head">
-            <h3>Riwayat Event</h3>
-            <div class="seg" id="eventFilter"><button data-filter="all" class="on">Semua</button><button data-filter="active">Aktif</button><button data-filter="trip">Trip</button></div>
+            <h3>Riwayat Kejadian</h3>
+            <div class="seg" id="eventFilter"><button data-filter="all" class="on">Semua</button><button data-filter="active">Aktif</button><button data-filter="ALARM">Alarm</button><button data-filter="BMS_TRIP">Trip</button><button data-filter="FAULT">Gangguan</button></div>
           </div>
-          <div class="table-scroll"><table class="table"><thead><tr><th>Tipe</th><th>Parameter</th><th class="num">Nilai</th><th>Mulai</th><th>Selesai</th><th></th></tr></thead><tbody id="eventTable"></tbody></table></div>
+          <div class="table-scroll"><table class="table"><thead><tr><th>Jenis</th><th>Parameter</th><th class="num">Nilai</th><th>Mulai</th><th>Selesai</th><th>Keterangan</th><th></th></tr></thead><tbody id="eventTable"></tbody></table></div>
         </article>
         <article class="card">
-          <div class="card-head"><h3>Konfigurasi Proteksi Aktif</h3><span class="badge neutral" title="Ubah di config/system.json lalu restart server">Hanya-baca</span></div>
+          <div class="card-head"><h3>Ambang Pemantauan</h3><span class="badge neutral" title="Ubah di config/system.json lalu restart server">Hanya-baca</span></div>
           <div class="stat-strip five flat" id="cfgStrip"></div>
-          <p class="hint" id="cfgHint">Ambang dibaca dari config/system.json saat server dimulai dan tidak dapat diubah dari dashboard. Nilai yang sama perlu disalin ke firmware.</p>
+          <p class="hint" id="cfgHint">Ambang pemantauan berasal dari config/system.json. Verifikasi terhadap konfigurasi aktual JK BMS sebelum pengujian. Alarm suhu tinggi bereaksi sejak sampel pertama.</p>
         </article>
       </section>
 
@@ -271,8 +312,8 @@
           </div>
           <div class="progress"><i id="sessionProgress"></i></div>
           <div class="session-actions">
-            <button id="startBtn" class="btn primary"><span class="icon sm">play_arrow</span>Mulai</button>
-            <button id="stopBtn" class="btn danger"><span class="icon sm">stop</span>Selesai</button>
+            <button id="abortBtn" class="btn danger" hidden>Akhiri dini</button>
+            <button id="stopBtn" class="btn danger" disabled><span class="icon sm">stop</span>Selesai</button>
           </div>
         </article>
 
@@ -280,26 +321,46 @@
           <article class="card">
             <div class="card-head"><h3>Pengaturan Uji</h3></div>
             <form id="sessionForm" class="form" onsubmit="return false">
-              <label>C-rate<select id="f-crate"></select></label>
+              <label>Konfigurasi beban<select id="f-wirewound"></select></label>
+              <label hidden>Jumlah resistor paralel<input id="f-count" type="number" min="1" step="1"></label>
               <label>Jarak sel<select id="f-spacing"></select></label>
               <label>Fluida<select id="f-fluid"></select></label>
-              <label>Ulangan<select id="f-rep"></select></label>
+              <label hidden>Nama fluida<input id="f-custom-fluid" type="text" maxlength="80"></label>
+              <label>Ulangan<input type="number" min="1" step="1" value="1" id="f-rep" required></label>
+              <label>ID eksperimen<input id="f-experiment" type="text"></label>
               <label>Operator<input id="f-operator" type="text"></label>
+              <label>Suhu lingkungan (°C)<input id="f-ambient" type="number" min="-100" max="150" step="any" placeholder="Jika diukur"></label>
+              <label>Pendinginan<input id="f-cooling" type="text"></label>
+              <label>Target durasi (menit)<input id="f-duration" type="number" min="0.01" max="10080" step="any"></label>
+              <label>SoC awal (%)<input id="f-soc" type="number" min="0" max="100" step="any" placeholder="Jika diketahui"></label>
               <label>Catatan<input id="f-notes" type="text"></label>
             </form>
-            <p id="sessionFormError" class="form-error"></p>
+            <div id="loadDeclaration" hidden>
+              <div class="summary-grid compact two" id="sessionSetup"></div>
+              <label><input type="checkbox" id="loadRequested"> Beban masih diminta aktif</label>
+              <p class="hint">Penanda ini dipakai untuk menduga trip bila arus tiba-tiba putus. Hapus tandanya sebelum melepas beban secara manual. Tidak ada perintah yang dikirim ke perangkat.</p>
+            </div>
+            <p id="sessionFormError" class="form-error" role="alert"></p>
           </article>
           <article class="card">
-            <div class="card-head"><h3>Validasi Sensor</h3><span class="muted" id="validationLive">-- V · -- A</span></div>
-            <div class="form">
-              <label>V referensi<input id="v-vref" type="number" step="0.001" placeholder="V"></label>
-              <label>I referensi<input id="v-iref" type="number" step="0.001" placeholder="A"></label>
-              <label class="wide">Catatan<input id="v-note" type="text"></label>
-            </div>
-            <button id="validateBtn" class="btn"><span class="icon sm">check</span>Simpan</button>
+            <div class="card-head"><h3 id="loadHeading">Pemeriksaan Awal</h3><span class="tag" id="loadState"></span></div>
+            <div id="loadPreview" class="summary-grid compact three"></div>
+            <ul id="loadWarnings" class="preflight" role="alert"></ul>
+            <p class="hint">Nilai teoritis hanya untuk perencanaan dan tidak mengoreksi sensor. Tidak adanya peringatan bukan pernyataan bahwa rangkaian aman. Perekaman tidak mengaktifkan beban.</p>
+            <button id="startBtn" class="btn primary" disabled><span class="icon sm">play_arrow</span>Mulai merekam</button>
           </article>
         </div>
-
+        <article class="card">
+          <div class="card-head"><h3>Validasi dengan Alat Ukur</h3><span class="muted">rata-rata 10 detik terakhir setiap kanal disimpan</span></div>
+          <div class="summary-grid compact" id="validationLive"></div>
+          <div class="form three">
+            <label>Tegangan acuan (V)<input id="v-vref" type="number" step="0.001"></label>
+            <label>Arus acuan (A), discharge positif<input id="v-iref" type="number" step="0.001"></label>
+            <label>Alat dan catatan<input id="v-note" type="text" maxlength="500" placeholder="mis. EBD-A20H, tang ampere"></label>
+          </div>
+          <button id="validateBtn" class="btn"><span class="icon sm">check</span>Simpan titik validasi</button>
+          <p class="hint" id="validationResult"></p>
+        </article>
         <article class="card" id="summaryCard" hidden>
           <div class="card-head"><h3>Hasil Sesi Terakhir</h3><span class="chip" id="summaryId"></span></div>
           <div id="sessionSummary" class="summary-grid"></div>
@@ -307,11 +368,57 @@
 
         <article class="card table-card">
           <div class="card-head"><h3>Riwayat Sesi</h3><button id="refreshSessions" class="icon-btn" title="Muat ulang"><span class="icon">refresh</span></button></div>
-          <div class="table-scroll"><table class="table"><thead><tr><th>Sesi</th><th>Konfigurasi</th><th>Mulai</th><th class="num">Durasi</th><th class="num">Ah</th><th>Unduh</th></tr></thead><tbody id="sessionTable"></tbody></table></div>
+          <form class="filter-row" id="sessionFilters" onsubmit="return false">
+            <label>Tanggal (WIB) <input type="date" class="select" name="date"></label>
+            <label>Resistor <select class="select" name="wirewoundCount"></select></label>
+            <label>Jarak (mm) <select class="select" name="cellSpacingMm"></select></label>
+            <label>Fluida <select class="select" name="workingFluid"></select></label>
+            <label>Ulangan <select class="select" name="repetition"></select></label>
+            <button type="reset" class="btn sm">Reset</button>
+          </form>
+          <div class="table-scroll"><table class="table"><thead><tr><th>Sesi</th><th>Konfigurasi</th><th>Mulai</th><th class="num">Durasi</th><th class="num">Ah</th><th class="num">Trip</th><th>Unduh</th></tr></thead><tbody id="sessionTable"></tbody></table></div>
+        </article>
+        <article class="card" id="sessionDetail" hidden>
+          <div class="card-head"><h3 id="detailHeading"></h3><button id="closeDetail" class="btn sm">Tutup</button></div>
+          <div id="detailMeta" class="summary-grid compact"></div>
+          <p class="notice inline" id="legacyNotice" hidden><span>Sesi ini direkam versi lama. Ah, Wh, dan jumlah trip di atas bukan hasil hitungan versi ini.</span><button type="button" id="legacyJump" class="btn sm">Olah ulang</button></p>
+          <h4>Arus per kanal</h4>
+          <div id="detailCurrent" class="table-scroll"></div>
+          <h4>Sensor sel</h4>
+          <div id="detailSensors" class="table-scroll"></div>
+          <h4>INA226 terhadap pembanding</h4>
+          <div id="detailCompare" class="table-scroll"></div>
+          <p class="hint" id="compareNote" hidden>Pasangan diambil dari sampel yang sama. JK BMS adalah pembanding antarsensor, bukan alat ukur acuan. Transisi beban tersedia pada Excel.</p>
+          <h4>Estimasi resistansi DC</h4>
+          <div id="detailResistance" class="table-scroll"></div>
+          <p class="hint" id="resistanceNote" hidden>ESTIMATED DC RESISTANCE = −ΔV/ΔI pada langkah beban, termasuk polarisasi beberapa detik pertama. Bukan resistansi internal elektrokimia. Jalur daya = kabel, konektor, dan MOSFET BMS di antara titik ukur sel dan titik ukur INA226.</p>
+          <h4>Riwayat kejadian</h4>
+          <div id="detailEvents" class="table-scroll"></div>
+          <h4>Payload yang ditolak</h4>
+          <div id="detailRejects" class="table-scroll"></div>
+          <h4>Kualitas sampel</h4>
+          <div id="detailQuality" class="table-scroll"></div>
+          <div class="pager"><span class="muted" id="qualityRange"></span><div><button id="qualityPrev" class="btn sm">Sebelumnya</button><button id="qualityNext" class="btn sm">Berikutnya</button></div></div>
+          <section id="reprocessPanel">
+            <h4>Pengolahan ulang</h4>
+            <p class="hint">Menghitung ulang sesi ini dengan aturan versi sekarang dan menyimpannya sebagai paket terpisah berstatus REPROCESSED. Data asli hanya dibaca.</p>
+            <form id="reprocessForm" class="form three" onsubmit="return false">
+              <label>Tanda INA226 saat discharge pada sesi ini<select name="inaPolarity"><option value="">Pilih…</option><option value="discharge_positive">Positif</option><option value="discharge_negative">Negatif</option></select></label>
+              <label>Kompensasi R100<select name="compensation"><option value="none">Tidak diterapkan (INA226 mentah)</option><option value="r100">Model pada konfigurasi saat ini</option><option value="custom">Koefisien lain</option></select></label>
+              <label>Jumlah wirewound<input name="wirewoundCount" type="number" min="1" step="1" placeholder="Kosongkan bila tidak dicatat"></label>
+              <label data-for="custom" hidden>Gain<input name="gain" type="number" step="any"></label>
+              <label data-for="custom" hidden>Offset (A)<input name="offsetA" type="number" step="any"></label>
+              <label data-for="custom" hidden>Versi kalibrasi<input name="calibrationVersion" type="text" maxlength="80"></label>
+              <label class="wide" data-for="r100 custom" hidden>Alasan kompensasi ini berlaku untuk sesi ini<input name="reason" type="text" maxlength="1000" placeholder="mis. kabel sense, modul, dan beban sama dengan saat koefisien ditentukan"></label>
+            </form>
+            <p class="hint">Tandanya terlihat pada kolom current_A di CSV asli ketika beban terpasang. Pilihan yang salah akan dilaporkan sebagai arah berlawanan dengan JK BMS.</p>
+            <p id="reprocessError" class="form-error" role="alert"></p>
+            <p class="row"><button id="reprocessBtn" type="button" class="btn"><span class="icon sm">refresh</span>Olah ulang sesi ini</button><span class="muted" id="reprocessState" role="status"></span></p>
+            <div id="reprocessResults"></div>
+          </section>
         </article>
       </section>
 
-      <!-- ============ DATABASE ============ -->
       <!-- ============ ANALISIS ============ -->
       <section id="page-analysis" class="page">
         <article class="card">
@@ -325,11 +432,13 @@
           <div class="card-head">
             <h3>Perbandingan Sesi</h3>
             <div class="card-tools">
-              <div class="seg" id="cmpMetricSeg"><button data-metric="tmax" class="on">Suhu maks</button><button data-metric="dt">ΔT</button><button data-metric="v">Tegangan</button><button data-metric="dv">ΔV</button></div>
+              <div class="seg" id="cmpMetricSeg"><button data-metric="tmax" class="on">Suhu maks</button><button data-metric="dt">ΔT</button><button data-metric="v">Tegangan</button><button data-metric="dv">ΔV</button><button data-metric="i">Arus</button></div>
             </div>
           </div>
           <div class="session-picker" id="cmpPicker"></div>
+          <div class="legend static" id="cmpLegend"></div>
           <div class="chart-box tall"><canvas id="cmpChart"></canvas><div class="chart-empty" id="cmpEmpty"><div><span class="icon">compare_arrows</span><p>Pilih hingga 3 sesi untuk dibandingkan</p></div></div></div>
+          <p class="hint" id="cmpNote"></p>
         </article>
         <article class="card table-card" id="cmpStatsCard" hidden>
           <div class="card-head"><h3>Ringkasan Perbandingan</h3></div>
@@ -337,12 +446,13 @@
         </article>
       </section>
 
+      <!-- ============ DATABASE ============ -->
       <section id="page-database" class="page">
         <div class="kpi-row">
           <article class="kpi-card mini"><span>Total sampel</span><div class="kpi-value"><strong id="dbCount">--</strong></div></article>
           <article class="kpi-card mini"><span>Perangkat</span><div class="kpi-value"><strong id="dbDevices">--</strong></div></article>
           <article class="kpi-card mini"><span>Rentang data</span><div class="kpi-value"><strong id="dbSpan">--</strong></div><small class="muted" id="dbSpanDates"></small></article>
-          <article class="kpi-card mini"><span>Ukuran file</span><div class="kpi-value"><strong id="dbSize">--</strong></div></article>
+          <article class="kpi-card mini"><span>Ukuran file</span><div class="kpi-value"><strong id="dbSize">--</strong></div><small class="muted" id="dbFree"></small></article>
         </div>
 
         <article class="card">
@@ -355,6 +465,7 @@
             </div>
           </div>
           <div class="chart-box tall"><canvas id="dbChart"></canvas><div class="chart-empty" id="dbChartEmpty" hidden>Tidak ada data</div></div>
+          <p class="hint" id="dbLegacyNote"></p>
         </article>
 
         <article class="card table-card">
@@ -371,11 +482,16 @@
               <button id="dbRefresh" class="icon-btn" title="Muat ulang"><span class="icon">refresh</span></button>
             </div>
           </div>
-          <div class="table-scroll"><table class="table hover"><thead><tr><th>#</th><th>Waktu</th><th>Perangkat</th><th class="num">Pack V</th><th class="num">Arus A</th><th class="num">Daya W</th><th class="num">ΔV mV</th><th>Sel (V)</th></tr></thead><tbody id="dbTable"></tbody></table></div>
+          <div class="table-scroll"><table class="table hover"><thead><tr><th>#</th><th>Waktu</th><th>Perangkat</th><th class="num">Pack V</th><th class="num">Arus A</th><th>Kanal arus</th><th class="num">Daya W</th><th class="num">ΔV mV</th><th>Sel (V)</th></tr></thead><tbody id="dbTable"></tbody></table></div>
           <div class="pager">
             <span class="muted" id="dbPageInfo">--</span>
             <div><button class="icon-btn" id="dbPrev" aria-label="Sebelumnya"><span class="icon">chevron_left</span></button><button class="icon-btn" id="dbNext" aria-label="Berikutnya"><span class="icon">chevron_right</span></button></div>
           </div>
+        </article>
+
+        <article class="card table-card">
+          <div class="card-head"><h3>Payload yang Ditolak</h3><span class="muted" id="dbRejectNote"></span></div>
+          <div class="table-scroll"><table class="table"><thead><tr><th>Kode</th><th>Arti</th><th class="num">Jumlah</th></tr></thead><tbody id="dbRejects"></tbody></table></div>
         </article>
       </section>
     </main>

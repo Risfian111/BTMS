@@ -1,5 +1,9 @@
 -- =============================================================================
--- BTMS-LHP · Skema database SQLite (versi 2)
+-- BTMS-LHP · Skema dasar SQLite (versi 2)
+--
+-- Tabel dan kolom tambahan versi 4 dan 5 ada di migrations/. Database baru
+-- menjalankan berkas ini lebih dulu, lalu migrasi yang sama dengan database
+-- lama, sehingga hasil akhirnya identik. Lihat docs/DATABASE_SCHEMA.md.
 --
 -- Prinsip:
 --   * Satu tabel per entitas: perangkat, sesi uji, sampel, sel, event proteksi.
@@ -73,7 +77,8 @@ CREATE TABLE IF NOT EXISTS telemetry_samples (
 
   -- Pack
   pack_voltage     REAL,
-  pack_current     REAL,                                  -- negatif = discharge
+  pack_current     REAL,                                  -- lihat current_method: terisi = kanal utama, discharge positif;
+                                                          -- kosong = baris lama, arus INA226 mentah dengan tanda asli
   pack_power       REAL,
   current_spread   REAL,
   soc_pct          REAL,                                  -- indikatif
@@ -133,11 +138,11 @@ CREATE TABLE IF NOT EXISTS raw_frames (
 -- -----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS protection_events (
   event_pk         INTEGER PRIMARY KEY,
-  event_id         TEXT    NOT NULL,                      -- EV_0001 (reset tiap server start)
+  event_id         TEXT    NOT NULL,                      -- EV_0001, berulang tiap sesi; unik bersama started_at
   session_id       TEXT    REFERENCES test_sessions (session_id),
   device_id        TEXT,
-  type             TEXT    NOT NULL CHECK (type IN ('ALARM', 'BMS_TRIP')),
-  parameter        TEXT    NOT NULL,                      -- ov / uv / oc / ot / trip
+  type             TEXT    NOT NULL CHECK (type IN ('ALARM', 'BMS_TRIP')), -- jenis rinci di event_type
+  parameter        TEXT    NOT NULL,                      -- ov / uv / oc / ot / trip / ntc1 ... / can_offline ...
   detected_by      TEXT,                                  -- arduino / jkbms / inferred
   target           TEXT,                                  -- sel3 / sensor4 / pack
   actual           REAL,

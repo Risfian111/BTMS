@@ -1,0 +1,7 @@
+id,t_start,t_end,type,source,parameter,target,actual,unit,threshold,current_flowing,acknowledged,note
+EV_0001,2026-12-19T07:45:23.969Z,2026-12-19T07:45:41.991Z,BMS_TRIP,inferred,trip,pack,0,A,0.2,0,0,"disimpulkan dari arus jatuh ke nol saat beban diset, bukan dibaca dari BMS"
+EV_0002,2026-12-19T07:45:28.987Z,2026-12-19T07:45:34.000Z,ALARM,arduino,ot,sensor1,63.14,degC,45,0,0,"terdeteksi 3 sampel berturut-turut"
+EV_0003,2026-12-19T07:45:39.021Z,2026-12-19T07:45:43.015Z,ALARM,arduino,ot,sensor1,45.61,degC,45,0,0,"terdeteksi 3 sampel berturut-turut"
+EV_0004,2026-12-19T07:46:07.998Z,2026-12-19T07:46:14.145Z,ALARM,arduino,ot,sensor1,65.63,degC,45,1,0,"terdeteksi 3 sampel berturut-turut"
+EV_0005,2026-12-19T07:46:53.162Z,,BMS_TRIP,inferred,trip,pack,-0.007,A,0.2,0,0,"disimpulkan dari arus jatuh ke nol saat beban diset, bukan dibaca dari BMS"
+EV_0006,2026-12-19T07:46:56.132Z,2026-12-19T07:46:59.140Z,ALARM,arduino,ot,sensor1,48.01,degC,45,0,0,"terdeteksi 3 sampel berturut-turut"

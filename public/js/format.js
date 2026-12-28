@@ -1,7 +1,15 @@
 // Util pemformatan angka, durasi, dan status untuk seluruh halaman.
 
+/** Angka dengan titik desimal. Nol negatif hasil pembulatan ditulis nol. */
 export function num(v, digits = 2, unit = "") {
-  return Number.isFinite(v) ? `${v.toFixed(digits)}${unit}` : "--";
+  if (!Number.isFinite(v)) return "--";
+  const text = v.toFixed(digits);
+  return text.replace("-", Number(text) === 0 ? "" : "−") + unit;
+}
+
+/** Bilangan bulat dengan spasi tipis sebagai pemisah ribuan, agar tidak rancu dengan titik desimal. */
+export function count(n, empty = "--") {
+  return Number.isFinite(n) ? String(Math.round(n)).replace(/\B(?=(\d{3})+$)/g, "\u202f") : empty;
 }
 
 export function pct(v, digits = 1) {

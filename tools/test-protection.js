@@ -15,7 +15,8 @@ const { ProtectionEngine } = require('../server/pipeline/protect');
 const { MqttLink, publicBrokerUrl, usesTls } = require('../server/mqtt/link');
 
 const debounce = config.protection.debounceSamples;
-const adapter = new MqttTelemetryAdapter(config);
+// Adapter baru untuk setiap uji: riwayat sensor dari uji lain tidak ikut terbawa.
+let adapter = null;
 let seq = 0;
 
 function sample(overrides = {}) {
@@ -39,6 +40,8 @@ function sample(overrides = {}) {
 
 let passed = 0;
 function test(name, fn) {
+  adapter = new MqttTelemetryAdapter(config);
+  seq = 0;
   fn();
   passed++;
   console.log(`  ok  ${name}`);
@@ -52,17 +55,14 @@ test('tanpa sesi dan tanpa status BMS: deteksi trip "unavailable"', () => {
   assert.equal(s.overall, 'NORMAL');
 });
 
-test('sesi aktif: arus ~0 A memicu trip bertanda "inferred" setelah debounce', () => {
+test('awal sesi, tanpa beban, arus nol tidak menyimpulkan trip', () => {
   const p = new ProtectionEngine(config);
   p.setExpectedCurrent(8.8);
-  let s;
-  for (let i = 0; i < debounce; i++) s = p.evaluate(sample({ pack_current_a: 0, pack_power_w: 0 }));
-  assert.equal(s.tripDetection, 'inferred');
-  assert.equal(s.bmsTripped, true);
-  assert.equal(s.tripSource, 'inferred');
-  assert.equal(s.overall, 'BMS_TRIP');
-  assert.equal(s.newEvents[0].source, 'inferred');
-  assert.equal(s.newEvents[0].unit, 'A');
+  p.setLoadRequested(true);
+  for (let i = 0; i < 20; i++) {
+    const s = p.evaluate(sample({pack_current_a:0,bms_current_valid:true,bms_current_a:0}));
+    assert.equal(s.bmsTripped,false);
+  }
 });
 
 test('arus tidak terbaca (INA tidak valid) TIDAK dianggap trip', () => {
@@ -71,8 +71,8 @@ test('arus tidak terbaca (INA tidak valid) TIDAK dianggap trip', () => {
   let s;
   for (let i = 0; i < debounce * 3; i++) s = p.evaluate(sample({ ina_pack_valid: false }));
   assert.equal(s.bmsTripped, false);
-  assert.equal(s.overall, 'NORMAL');
-  assert.equal(p.getEvents().length, 0);
+  assert.equal(s.state, 'SENSOR_FAULT');
+  assert.equal(p.getEvents().filter(e => e.type === 'BMS_TRIP').length, 0);
 });
 
 test('CAN terputus TIDAK dianggap trip', () => {
@@ -81,20 +81,44 @@ test('CAN terputus TIDAK dianggap trip', () => {
   let s;
   for (let i = 0; i < debounce * 3; i++) s = p.evaluate(sample({ can_connected: false }));
   assert.equal(s.bmsTripped, false);
-  assert.equal(p.getEvents().length, 0);
+  assert.equal(s.state, 'CAN_OFFLINE');
+  assert.equal(p.getEvents().filter(e => e.type === 'BMS_TRIP').length, 0);
 });
 
-test('trip perkiraan yang aktif bertahan saat arus tidak terbaca, selesai saat arus kembali', () => {
+test('trip inferensi hanya sesudah beban diminta dan dua kanal stabil, satu event hingga pulih', () => {
   const p = new ProtectionEngine(config);
-  p.setExpectedCurrent(8.8);
-  for (let i = 0; i < debounce; i++) p.evaluate(sample({ pack_current_a: 0, pack_power_w: 0 }));
-  let s = p.evaluate(sample({ ina_pack_valid: false }));
-  assert.equal(s.bmsTripped, true);
-  assert.equal(s.tripSource, 'inferred');
-  assert.equal(s.closedEvents.length, 0);
-  s = p.evaluate(sample());
-  assert.equal(s.bmsTripped, false);
-  assert.equal(s.closedEvents.length, 1);
+  const loaded = {bms_current_valid:true,bms_current_a:-8.8};
+  const stopped = {...loaded,pack_current_a:0,bms_current_a:0};
+  p.setLoadRequested(true);
+  for (let i=0;i<15;i++) p.evaluate(sample(loaded));
+  for (let i=1;i<=10;i++) {
+    const s = p.evaluate(sample(stopped));
+    assert.equal(s.bmsTripped,i>=debounce);
+    if (i>=debounce) assert.equal(s.state,'BMS_TRIP_INFERRED');
+  }
+  assert.equal(p.getEvents().filter(e=>e.type==='BMS_TRIP').length,1);
+  assert.equal(p.evaluate(sample(loaded)).closedEvents.length,1);
+  p.setLoadRequested(false);
+  for(let i=0;i<15;i++) p.evaluate(sample(loaded));
+  for(let i=0;i<5;i++) assert.equal(p.evaluate(sample(stopped)).bmsTripped,false);
+});
+
+test('alarm JK saja bukan trip, bukti pemutusan eksplisit adalah trip',()=>{
+  const p = new ProtectionEngine(config);
+  const a = {alarm_valid:true,alarm_bits:2048};
+  assert.equal(p.evaluate(sample(a)).state,'ALARM');
+  const claim={...a,bms_trip_confirmed:true,bms_trip_valid:true};
+  assert.equal(p.evaluate(sample(claim)).bmsTripped,false);
+  const s=p.evaluate(sample({...claim,discharge_mosfet_on:false}));
+  assert.equal(s.state,'BMS_TRIP_CONFIRMED');
+});
+
+test('OC tetap didebounce tanpa inferensi trip',()=>{
+  const p=new ProtectionEngine(config);
+  for(let i=1;i<=debounce;i++){
+    const s=p.evaluate(sample({pack_current_a:21}));
+    assert.equal(s.parameters.oc.state==='ALARM',i===debounce);
+  }
 });
 
 test('parameter tanpa data ditandai hasData=false', () => {
@@ -116,10 +140,14 @@ test('ALARM tidak "pulih" hanya karena data hilang', () => {
   assert.equal(s.parameters.ot.state, 'ALARM');
   assert.equal(s.parameters.ot.hasData, false);
   assert.equal(s.overall, 'ALARM');
-  // Pulih hanya setelah sampel valid di bawah ambang sebanyak clearDebounce.
-  for (let i = 0; i < config.protection.clearDebounceSamples; i++) s = p.evaluate(sample());
+  // Sensor harus wajar berturut-turut lebih dulu, baru suhu di bawah batas dihitung sebagai pulih.
+  const recovery = config.temperature.fault.singleRecoverySamples + config.protection.clearDebounceSamples - 1;
+  for (let i = 1; i <= recovery; i++) {
+    s = p.evaluate(sample());
+    assert.equal(s.parameters.ot.state === 'ALARM', i < recovery);
+  }
   assert.equal(s.parameters.ot.state, 'NORMAL');
-  assert.equal(s.closedEvents.length, 1);
+  assert.equal(s.closedEvents.filter(e=>e.parameter==='ot').length, 1);
 });
 
 test('URL broker publik membuang kredensial dan query', () => {

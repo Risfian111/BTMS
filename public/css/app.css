@@ -135,7 +135,7 @@ main { padding: 4px 28px 32px; display: block; }
   display: inline-flex; align-items: center; gap: 7px;
   height: 34px; padding: 0 13px; border-radius: 999px;
   background: var(--surface); border: 1px solid var(--border);
-  font-size: 13px; font-weight: 600; color: var(--text-2);
+  font-size: 13px; font-weight: 600; color: var(--text-2); white-space: nowrap;
 }
 .pill .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-3); }
 .pill.good { color: var(--good-ink); }
@@ -156,7 +156,7 @@ a.chip:hover, button.chip:hover:not(:disabled) { color: var(--accent); }
 .chip:disabled { opacity: .6; cursor: progress; }
 .dl-group { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
 .dl-label { margin-left: 6px; color: var(--text-3); font-size: 11px; font-weight: 600; }
-.tag { margin-left: auto; font-style: normal; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 6px; background: var(--surface-2); color: var(--text-2); }
+.tag { flex: none; margin-left: auto; font-style: normal; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 6px; background: var(--surface-2); color: var(--text-2); white-space: nowrap; }
 
 .btn, .icon-btn, .seg button, .select {
   font: 600 13px var(--font-ui); color: var(--text); cursor: pointer;
@@ -210,7 +210,7 @@ a.chip:hover, button.chip:hover:not(:disabled) { color: var(--accent); }
 .kpi-card.selected { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 .kpi-card.mini { padding: 16px 18px; }
 .kpi-card.mini > span { color: var(--text-2); font-size: 13px; font-weight: 500; }
-.kpi-head { display: flex; align-items: center; gap: 10px; color: var(--text-2); font-size: 13.5px; font-weight: 500; }
+.kpi-head { display: flex; align-items: center; gap: 8px; color: var(--text-2); font-size: 13px; font-weight: 500; }
 .kpi-icon { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 10px; }
 .kpi-icon .icon { font-size: 19px; font-variation-settings: "FILL" 1; }
 .kpi-icon.blue { background: color-mix(in srgb, var(--s1) 12%, transparent); color: var(--s1); }
@@ -444,6 +444,9 @@ a.chip:hover, button.chip:hover:not(:disabled) { color: var(--accent); }
   .topbar, main { padding-left: 14px; padding-right: 14px; }
   main { padding-bottom: 90px; }
   .topbar h1 { font-size: 20px; }
+  .topbar { flex-wrap: wrap; gap: 8px; padding-top: 12px; padding-bottom: 10px; }
+  .kpi-head { flex-wrap: wrap; row-gap: 6px; }
+  .kpi-head .tag { margin-left: 0; }
   #systemBadge span:last-child { display: none; }
   .kpi-row, .kpi-row.six, .cell-row, .prot-grid, .prot-row, .stat-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .stat-strip > div:nth-child(3) { border-left: 0; }
@@ -459,6 +462,8 @@ a.chip:hover, button.chip:hover:not(:disabled) { color: var(--accent); }
    Tambahan bagian 2: Termal, Analisis, filter Database, peringatan, data basi
    ========================================================================= */
 .stat-strip.five { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.stat-strip.five > div:nth-child(5n + 1) { border-left: 0; }
+.stat-strip.five > div:nth-child(n + 6) { border-top: 1px solid var(--border); }
 .stat-strip small { display: block; margin-top: 2px; font-size: 12px; }
 
 /* Peta suhu: ramp sekuensial oranye (terang = dingin, gelap = panas) */
@@ -529,9 +534,15 @@ input.select { font-weight: 500; color: var(--text-2); }
 
 /* Data basi: angka live diredupkan agar tidak dikira nilai terkini */
 body.stale .kpi-value strong, body.stale .cell-v strong, body.stale .ring strong,
-body.stale .heat strong, body.stale .gauge-value strong, body.stale .stat-strip b {
+body.stale .heat strong, body.stale .gauge-value strong, body.stale .stat-strip:not(#cfgStrip) b {
   opacity: .35; transition: opacity .3s;
 }
+/* Status dari data lama tidak boleh tampak sebagai status sekarang */
+body.stale .prot-mini { background: var(--surface-2); }
+body.stale .prot-mini > .icon, body.stale .hero-status > .icon { color: var(--text-3); }
+body.stale .hero-status { background: var(--surface); }
+body.stale .prot-mini small::after, body.stale .hero-status small::after { content: " · tidak terkini"; }
+body.stale .prot-card .badge { opacity: .45; }
 #lastUpdate.stale { color: var(--warn-ink); font-weight: 600; }
 .stale-banner { font-weight: 600; }
 .stale-banner.offline { background: var(--crit-soft); color: var(--crit-ink); }
@@ -542,16 +553,87 @@ body.stale .heat strong, body.stale .gauge-value strong, body.stale .stat-strip 
 .hint { margin: 12px 0 0; color: var(--text-3); font-size: 12px; line-height: 1.45; }
 .stat-strip.flat { background: var(--surface-2); border: 0; box-shadow: none; }
 .prot-mini.neutral > .icon, .hero-status.neutral > .icon { color: var(--text-3); }
-.cell-meta .invalid, .stat-strip small.invalid { color: var(--warn-ink); font-weight: 600; }
+.cell-meta .invalid, .stat-strip small.invalid, .kpi-card small.invalid { color: var(--warn-ink); font-weight: 600; }
 
 @media (max-width: 1280px) {
   .heat-row { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .stat-strip.five { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .stat-strip.five > div:nth-child(4) { border-left: 0; }
+  .stat-strip.five > div:nth-child(n) { border-left: 1px solid var(--border); }
+  .stat-strip.five > div:nth-child(3n + 1) { border-left: 0; }
   .stat-strip.five > div:nth-child(n + 4) { border-top: 1px solid var(--border); }
 }
 @media (max-width: 1080px) { .matrix-grid { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 680px) {
   .heat-row, .stat-strip.five { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .stat-strip.five > div { border-left: 0 !important; border-top: 1px solid var(--border); }
+}
+
+/* =========================================================================
+   Tambahan bagian 3: dua sensor arus, diagnostik, kualitas sensor, preflight
+   ========================================================================= */
+.card h4 { margin: 22px 0 8px; font-family: var(--font-display); font-size: 13.5px; font-weight: 700; color: var(--text-2); }
+.inset { margin: 0; padding: 4px 20px 8px; }
+#page-database .table th, #page-database .table td { padding-left: 14px; padding-right: 14px; }
+.wrap { white-space: normal !important; min-width: 220px; line-height: 1.45; }
+.chip.warn { background: var(--warn-soft); color: var(--warn-ink); }
+.notice.crit { background: var(--crit-soft); color: var(--crit-ink); }
+
+/* Ikon keadaan di depan nilai, agar status tidak hanya dibedakan warna */
+.icon.tone { margin-right: 5px; font-size: 1.05em; vertical-align: -.14em; font-variation-settings: "FILL" 1; }
+.tone.good { color: var(--good); }
+.tone.warn { color: var(--warn); }
+.tone.crit { color: var(--crit); }
+.tone.neutral { color: var(--text-3); }
+
+.summary-grid small { display: block; margin-top: 2px; color: var(--text-3); font-size: 12px; font-weight: 500; overflow-wrap: anywhere; }
+.summary-grid.compact { gap: 10px; }
+.summary-grid.compact > div { padding: 11px 14px; }
+.summary-grid.compact b { margin-top: 2px; font-size: 15.5px; overflow-wrap: anywhere; }
+.summary-grid.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.summary-grid.two { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-bottom: 16px; }
+#sessionDetail, #reprocessPanel { scroll-margin-top: 80px; }
+
+/* Pengolahan ulang data lama */
+.notice.inline { margin: 14px 0 0; }
+#reprocessPanel .form.three { margin-bottom: 0; }
+#reprocessPanel .row { display: flex; align-items: center; gap: 12px; margin: 14px 0 16px; }
+.table td small { display: block; margin-top: 2px; font-size: 12px; }
+.notes { margin-top: 12px; color: var(--text-2); font-size: 13px; }
+.notes summary { cursor: pointer; font-weight: 600; }
+.notes ul { margin: 8px 0 0; padding-left: 18px; line-height: 1.5; }
+.stat-strip small { color: var(--text-3); font-weight: 500; }
+
+/* AC01 dan AC02 */
+.ac-card .card-head { margin-bottom: 0; }
+.ac-card .kpi-value strong { font-size: 40px; }
+.ac-card .kpi-value .tag { margin-left: 10px; align-self: center; }
+.ac-card .hint { margin-top: 8px; }
+
+/* Daftar catatan mutu dan peringatan beban */
+.note-list { margin: 14px 0 0; padding: 0; list-style: none; color: var(--text-2); font-size: 12.5px; }
+.note-list:empty { display: none; }
+.note-list li { padding: 7px 0; border-top: 1px solid var(--border); }
+.preflight { display: grid; gap: 6px; margin: 14px 0 0; padding: 0; list-style: none; color: var(--warn-ink); font-size: 13px; font-weight: 500; line-height: 1.45; }
+.preflight:empty { display: none; }
+.preflight li { display: flex; gap: 8px; padding: 9px 12px; border-radius: 10px; background: var(--warn-soft); }
+.preflight li::before { content: "warning"; flex: none; font: 400 17px/1.15 "Material Symbols Rounded"; font-feature-settings: "liga"; }
+.preflight + .hint { margin-bottom: 14px; }
+
+/* Formulir */
+.form.three { grid-template-columns: repeat(3, minmax(0, 1fr)); margin-top: 14px; }
+#loadDeclaration label { display: flex; align-items: center; gap: 10px; font-weight: 600; }
+#loadDeclaration input { width: 18px; height: 18px; accent-color: var(--accent); }
+.filter-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; margin-bottom: 12px; }
+.filter-row label { display: grid; gap: 4px; color: var(--text-2); font-size: 12px; font-weight: 600; }
+.filter-row .select { min-width: 92px; }
+
+/* Legenda tanpa interaksi pada perbandingan sesi */
+.legend.static { margin: 0 0 10px; gap: 6px 16px; }
+.legend.static span { display: inline-flex; align-items: center; gap: 6px; color: var(--text-2); font-size: 12.5px; font-weight: 600; }
+.legend.static i { width: 14px; height: 3px; border-radius: 2px; }
+
+@media (max-width: 1080px) { .summary-grid.three, .form.three { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 680px) {
+  .form.three { grid-template-columns: minmax(0, 1fr); }
+  #sessionDetail, #reprocessPanel { scroll-margin-top: 112px; }
 }

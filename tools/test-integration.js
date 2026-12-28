@@ -4,7 +4,11 @@
  * Menguji seluruh rakitan backend kecuali transport Socket.IO.
  * Jalankan: node tools/test-integration.js
  */
-const config = require('../config').get();
+const fs = require('node:fs');
+const path = require('node:path');
+const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(),'btms-serial-'));
+const {config} = require('../server/runtime').runtime(require('../config').get(),{SIM:'1',BTMS_DATA_DIR:dir});
+const assert = require('node:assert/strict');
 const { SerialSimulator } = require('../server/serial/simulator');
 const { parseFrame } = require('../server/pipeline/parse');
 const { Validator } = require('../server/pipeline/validate');
@@ -12,7 +16,7 @@ const { Deriver } = require('../server/pipeline/derive');
 const { ProtectionEngine } = require('../server/pipeline/protect');
 const { SampleBuffer } = require('../server/realtime/buffer');
 const { SessionManager } = require('../server/session/session');
-const fs = require('fs');
+
 
 const SAMPLES = Number(process.argv[2]) || 400;
 const START_DOD = Number(process.argv[3]) || 0;
@@ -72,7 +76,7 @@ console.log('  event         :', sum.eventCount,
 console.log('  simulasi      :', sum.simulated);
 
 sessions.whenFlushed().then(() => {
-  const csv = fs.readFileSync('data/logs/' + sum.files.data, 'utf8').trim().split('\n');
+  const csv = fs.readFileSync(path.join(config.logging.logDir,sum.files.data), 'utf8').trim().split('\n');
   const meta = csv.filter(l => l.startsWith('#'));
   console.log('\nCSV   : ' + meta.length + ' baris metadata + ' + (csv.length - meta.length - 1) + ' baris data');
   console.log(meta.filter(l => /session_id|c_rate|cell_spacing|voltage_method|current_method|simulated/.test(l))
@@ -80,6 +84,10 @@ sessions.whenFlushed().then(() => {
   console.log('  kolom : ' + csv[meta.length].split(',').length);
   console.log('  baris : ' + csv[meta.length + 1].slice(0, 88) + ' ...');
 
+  assert.equal(sum.samples.received,SAMPLES);
+  assert.equal(sessions.listSessions().length,1);
+  assert.equal(sum.simulated,true);
+  assert.ok(sum.energy.ah > 0 && sum.energy.wh > 0);
   const live = buffer.liveSnapshot();
   const full = buffer.fullSnapshot();
   console.log('\nBUFFER: ' + buffer.size() + ' sampel | jendela live ' + live.series.pv.length +

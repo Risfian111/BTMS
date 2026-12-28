@@ -12,12 +12,17 @@ import { initAlerts, checkAlerts } from "./alerts.js";
 import { restyleCharts } from "./charts/factory.js";
 import { $, setText, systemView } from "./ui.js";
 import { renderFreshness } from "./freshness.js";
+import { renderSensorBanner, renderDiagnostics } from "./diagnostics.js";
 
 const TITLES = { overview: "Ringkasan", cells: "Sel Baterai", thermal: "Termal", power: "Daya & Energi", protection: "Proteksi", session: "Sesi Uji", analysis: "Analisis", database: "Database" };
 
 // ---------- Navigasi (pakai hash supaya tombol back & refresh tetap di halaman yang sama) ----------
+let shownPage = null;
 function showPage(page) {
   if (!TITLES[page]) page = "overview";
+  // Halaman baru dibaca dari atas; muat ulang mempertahankan posisi gulir.
+  if (shownPage && shownPage !== page) window.scrollTo(0, 0);
+  shownPage = page;
   document.querySelectorAll(".nav a").forEach((a) => a.classList.toggle("active", a.dataset.page === page));
   document.querySelectorAll(".page").forEach((p) => p.classList.toggle("active", p.id === `page-${page}`));
   setText("pageTitle", TITLES[page]);
@@ -85,7 +90,7 @@ function renderTopbar(d) {
   const b = state.config?.battery;
   if (b) {
     setText("packDescriptor", `${b.chemistry} · ${b.configuration}`);
-    setText("packCapacity", `${b.capacityAh} Ah`);
+    setText("packCapacity", `${b.effectiveCapacityAh} Ah efektif · ${b.nominalCapacityAh} Ah nominal`);
   }
 }
 
@@ -104,10 +109,17 @@ function ensureCharts() {
   if (location.hash === "#analysis") showAnalysis();
 }
 
+/** Bagian yang bergantung pada umur data, diperbarui juga saat tidak ada sampel masuk. */
+function renderStatus(telemetry) {
+  renderTopbar(telemetry);
+  renderSensorBanner(telemetry);
+  renderDiagnostics(telemetry);
+}
+
 function render(d) {
   ensureCharts();
   const telemetry = d || state.telemetry;
-  renderTopbar(telemetry);
+  renderStatus(telemetry);
   renderOverview(telemetry);
   renderCells(telemetry);
   renderThermal(telemetry);
@@ -124,6 +136,6 @@ initDatabase();
 initAnalysis();
 initAlerts();
 initSocket(render);
-setInterval(renderFreshness, 1000);
+setInterval(() => renderStatus(state.telemetry), 1000);
 showPage(location.hash.slice(1));
 render();

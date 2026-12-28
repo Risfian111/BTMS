@@ -7,21 +7,25 @@
  */
 
 const fs = require('fs');
+const { parseCsv: readCsv, isNumericText } = require('../export/csv-format');
+const { research } = require('../analysis/research');
 
 const num = (v) => {
-  if (v === undefined || v === '') return null;
+  if (v == null || v === '') return null;
   const n = Number(v);
   return Number.isFinite(n) ? n : null;
 };
 
 function parseCsv(text) {
-  const lines = text.split(/\r?\n/).filter((l) => l && !l.startsWith('#'));
-  if (!lines.length) return { header: [], rows: [] };
-  const header = lines[0].split(',');
-  const rows = lines.slice(1).map((line) => {
-    const cells = line.split(',');
-    const row = {};
-    header.forEach((h, i) => { row[h] = cells[i]; });
+  const records = readCsv(text).filter(r => !(r.length === 1 && (!r[0] || r[0].startsWith('#'))));
+  const [header = [], ...data] = records;
+  const rows = data.map(fields => {
+    const row = Object.create(null);
+    header.forEach((h, i) => {
+      if (h === 'raw_mqtt_json') return;
+      const v = fields[i];
+      row[h] = !v ? null : isNumericText(v) ? Number(v) : v;
+    });
     return row;
   });
   return { header, rows };
@@ -71,16 +75,18 @@ function downsample(samples, maxPoints) {
 
 const maxOf = (arr, k) => {
   const vals = arr.map((s) => s[k]).filter((v) => v !== null);
-  return vals.length ? Math.max(...vals) : null;
+  return vals.length ? vals.reduce((a,b) => Math.max(a,b)) : null;
 };
 
-function readSessionSeries(filePath, { cellCount = 6, maxPoints = 400 } = {}) {
+function readSessionSeries(filePath, { config, maxPoints = 400 }) {
   const { rows } = parseCsv(fs.readFileSync(filePath, 'utf8'));
-  const samples = rows.map((r) => sample(r, cellCount)).filter((s) => s.t !== null);
+  const { results, legacy, resistance } = research(rows, config);
+  const samples = rows.map((r) => sample(r, config.derived.cellCount)).filter((s) => s.t !== null);
   const first = samples[0];
   const last = samples[samples.length - 1];
   const firstT = samples.find((s) => s.tmax !== null)?.tmax ?? null;
   return {
+    research: { status:legacy ? 'LEGACY_UNVERIFIED' : 'PROCESSED', results, resistance },
     stats: {
       samples: samples.length,
       durationSec: last ? last.t : 0,
@@ -90,8 +96,8 @@ function readSessionSeries(filePath, { cellCount = 6, maxPoints = 400 } = {}) {
       dvMax: maxOf(samples, 'dv'),
       vStart: first?.v ?? null,
       vEnd: last?.v ?? null,
-      ah: last?.ah ?? null,
-      wh: last?.wh ?? null
+      ah: legacy ? null : last?.ah ?? null,
+      wh: legacy ? null : last?.wh ?? null
     },
     points: downsample(samples, maxPoints)
   };

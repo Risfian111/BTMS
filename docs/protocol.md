@@ -1,29 +1,31 @@
-# Serial Protocol
+# Protokol Serial Versi 1
 
-> **Catatan:** contoh di bawah adalah format awal dan tidak lagi sesuai
-> parser. Parser saat ini (`server/pipeline/parse.js`) membaca baris JSON
-> ber-checksum seperti `#{"s":..,"t":..,"vn":[..],"i":[..],"tc":[..]}*4B`,
-> lihat bagian "Komunikasi Arduino" di README. Payload MQTT ESP32 (sumber
-> default) dijelaskan di bagian "MQTT dan database" di README.
+> **Arsip versi 1.** Data perangkat sekarang datang lewat MQTT. Lihat [MQTT_SCHEMA.md](MQTT_SCHEMA.md) dan [CAN_PROTOCOL.md](CAN_PROTOCOL.md).
 
-The dashboard expects one JSON telemetry object per line.
+Jalur serial masih tersedia dengan `BTMS_SOURCE=serial` untuk rangkaian awal yang memakai enam INA226 dan TCA9548A. Jalur ini tidak dipakai pada rangkaian sekarang.
 
-Example:
+## 1. Format
 
-```json
-{
-  "timestamp": 123456,
-  "cellVoltage": [3.31,3.32,3.30,3.33,3.31,3.32],
-  "temperature": [30.5,30.8,31.0,30.6,30.9,30.7],
-  "packVoltage": 19.79,
-  "packCurrent": 5.0,
-  "packPower": 98.95,
-  "consumedAh": 0.12,
-  "consumedWh": 2.37,
-  "soc": 99.5
-}
+Serial USB 115200 baud, satu baris JSON per detik dengan checksum XOR dua digit heksadesimal:
+
+```text
+#{"s":1274,"t":764512,"vn":[...],"i":[...],"tc":[...],...}*4B
 ```
 
-Use newline (`\\n`) as the packet delimiter.
+| Kunci | Arti |
+|---|---|
+| `s`, `t` | Nomor urut dan waktu perangkat (ms) |
+| `vn` | **Tegangan simpul kumulatif**, bukan tegangan sel. Tegangan sel adalah selisih dua simpul berurutan |
+| `i` | Arus enam kanal INA226 (A) |
+| `tc` | Suhu enam sensor (°C) |
 
-If the real firmware uses a checksum/framed binary protocol, replace `server/serial/frame.js` and keep the parsed output schema unchanged.
+Baris berawalan `!` adalah pesan firmware dan tidak dibaca sebagai data. Format ini dibaca oleh `server/pipeline/parse.js`.
+
+## 2. Gangguan yang umum
+
+| Gejala | Penyebab |
+|---|---|
+| Lencana tetap "Mencari perangkat" | Port tidak ditemukan. Isi `serial.path` di `config/system.json` |
+| Port terbuka tetapi tidak ada data | Baud rate berbeda atau firmware masih mencetak tabel teks |
+| Peringatan `node_not_monotonic` | Kanal TCA9548A tertukar atau satu INA226 gagal |
+| Ah kembali ke nol di tengah pengujian | Membuka port serial mengatur ulang Arduino melalui DTR. Sambungkan dashboard sebelum discharge |

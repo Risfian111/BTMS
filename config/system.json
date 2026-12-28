@@ -4,89 +4,406 @@
     "student": "Cahyo Okto Risfian",
     "nrp": "2042231044",
     "department": "Teknik Instrumentasi FV-ITS",
-    "serverVersion": "1.0",
-    "expectedFirmware": "1.3"
+    "serverVersion": "2.1.0",
+    "processingVersion": "2.1.0",
+    "schemaVersion": 5,
+    "expectedFirmware": {
+      "mega": "Mega-REV5",
+      "esp32": "ESP32S3-REV8",
+      "legacySerial": "1.3"
+    },
+    "inactiveKeysNote": "Kunci berikut hanya dibaca modul cadangan yang belum terhubung ke server (lihat docs/SYSTEM_ARCHITECTURE.md), sehingga mengubahnya tidak memengaruhi dashboard: current.autoFallback, current.fallbackOrder, current.invalidSamplesBeforeFallback, current.validSamplesBeforeReturn, alarms.latchAlarms, alarms.levels.cellImbalance.evaluateAtRestOnly, temperature.plausibility.restOutlierSamples, session.autoResumeOnRestart, database.runtimeSnapshotIntervalMs, battery.internalResistanceMohmPerCell, analysis.compareGridPoints, analysis.compareMaxGapS, analysis.initialConditionWarn, dan bagian simulator."
   },
-
   "battery": {
-    "cellCount": 6,
-    "capacityAh": 30.0,
-    "nominalCellVoltage": 3.2,
     "chemistry": "LiFePO4",
-    "configuration": "6S1P"
+    "cellType": "prismatic",
+    "configuration": "6S1P",
+    "cellCount": 6,
+    "nominalCapacityAh": 30,
+    "effectiveCapacityAh": 22,
+    "nominalCellVoltage": 3.2,
+    "maxCellVoltage": 3.65,
+    "minCellVoltage": 2.5,
+    "internalResistanceMohmPerCell": 4,
+    "internalResistanceStatus": "assumption",
+    "internalResistanceNote": "Asumsi awal 4 mOhm/sel, BELUM hasil identifikasi parameter."
   },
-
+  "load": {
+    "mode": "constant_resistance",
+    "resistorType": "wirewound",
+    "resistorNominalOhm": 3.3,
+    "resistorPowerRatingW": 100,
+    "maxResistors": 6,
+    "cooling": "heatsink + kipas",
+    "variants": [
+      {
+        "id": "WW2",
+        "count": 2,
+        "label": "Discharge 1 — 2 wirewound paralel"
+      },
+      {
+        "id": "WW4",
+        "count": 4,
+        "label": "Discharge 2 — 4 wirewound paralel"
+      },
+      {
+        "id": "WW6",
+        "count": 6,
+        "label": "Discharge 3 — 6 wirewound paralel"
+      }
+    ],
+    "allowCustomCount": true,
+    "activeCurrentThresholdA": 0.5,
+    "inactiveCurrentThresholdA": 0.3,
+    "activeDebounceSamples": 2
+  },
+  "current": {
+    "primarySource": "ina",
+    "inaHeadline": "compensated",
+    "inaHeadlineNote": "Nilai INA226 pada kartu utama, daya, C-rate, Ah dan Wh. compensated = INA226 EST (sama dengan AC01 di HMI, tetap UNVERIFIED sebelum kalibrasi independen). raw = arus mentah terdampak R100. Kedua kanal dan JK BMS selalu disimpan terpisah. Mode RAW selalu memakai raw.",
+    "autoFallback": false,
+    "fallbackOrder": [
+      "ina",
+      "bms"
+    ],
+    "invalidSamplesBeforeFallback": 3,
+    "validSamplesBeforeReturn": 5,
+    "signConvention": "discharge_positive",
+    "polarity": {
+      "ina": "discharge_positive",
+      "bms": "discharge_negative",
+      "overridePayload": false,
+      "note": "Tanda asli pembacaan saat discharge menurut pemasangan. REV4 (26 Des 2026) mencatat INA226 positif dan JK negatif. Log 25 Des 2026 menunjukkan INA226 negatif. Periksa setiap kali kabel sense shunt dilepas. overridePayload=true mengabaikan current_sign_convention dari perangkat."
+    },
+    "inaShunt": {
+      "ratedCurrentA": 100,
+      "ratedVoltageMv": 75,
+      "resistanceOhm": 0.00075
+    },
+    "comparisonMinCurrentA": 1,
+    "legacyPackKind": "RAW",
+    "r100": {
+      "mode": "PREVIEW",
+      "version": "R100-REV4",
+      "verified": false,
+      "r100Ohm": 0.1,
+      "loopOhm": 0.057153,
+      "offsetA": -0.0054175,
+      "gain": 1.57903,
+      "rangeA": null
+    }
+  },
+  "integration": {
+    "method": "trapezoid",
+    "timeBase": "device",
+    "expectedIntervalMs": 1000,
+    "maxGapMs": 5000,
+    "deadbandA": 0.1
+  },
   "thresholds": {
     "cellOverVoltage": 3.65,
     "cellUnderVoltage": 2.5,
-    "overCurrent": 20.0,
-    "overTemperature": 45.0,
+    "overCurrent": 20,
+    "overTemperature": 45,
     "warningRatio": 0.9
   },
-
+  "alarms": {
+    "provisional": true,
+    "note": "Parameter proteksi provisional; wajib diverifikasi terhadap konfigurasi JK BMS dan datasheet sel. Dashboard hanya monitoring/annunciation; pemutusan fisik dilakukan JK BMS.",
+    "debounceSamples": 3,
+    "clearDebounceSamples": 3,
+    "latchAlarms": true,
+    "levels": {
+      "cellOverVoltage": {
+        "warning": 3.6,
+        "alarm": 3.65,
+        "hysteresis": 0.05,
+        "unit": "V",
+        "direction": "high"
+      },
+      "cellUnderVoltage": {
+        "warning": 2.8,
+        "alarm": 2.5,
+        "hysteresis": 0.1,
+        "unit": "V",
+        "direction": "low"
+      },
+      "overCurrent": {
+        "warning": 18,
+        "alarm": 20,
+        "hysteresis": 1,
+        "unit": "A",
+        "direction": "high"
+      },
+      "overTemperature": {
+        "warning": 40,
+        "alarm": 45,
+        "hysteresis": 2,
+        "unit": "degC",
+        "direction": "high"
+      },
+      "cellImbalance": {
+        "warning": 0.05,
+        "alarm": 0.1,
+        "hysteresis": 0.01,
+        "unit": "V",
+        "direction": "high",
+        "evaluateAtRestOnly": true,
+        "note": "Dievaluasi hanya saat beban tidak aktif: deltaV di bawah beban didominasi resistansi (S05: 0,476 V saat beban, <= 24 mV setelah ~70 s diam).",
+        "restSeconds": 120
+      }
+    },
+    "tripInference": {
+      "enabled": true,
+      "minActiveSeconds": 10,
+      "activeCurrentA": 1,
+      "dropCurrentA": 0.2,
+      "nearCutoffCellV": 2.7
+    },
+    "staleAfterMs": 5000,
+    "bmsAlarmBits": {
+      "4": "Tegangan sel berlebih (cell OVP)",
+      "5": "Tegangan pack berlebih (pack OVP)",
+      "6": "Arus charge berlebih (charge OCP)",
+      "11": "Tegangan sel kurang (cell UVP)",
+      "12": "Tegangan pack kurang (pack UVP)",
+      "13": "Arus discharge berlebih (discharge OCP)"
+    },
+    "bmsAlarmBitsNote": "Pemetaan mengikuti firmware Mega REV4. Verifikasi terhadap dokumen register JK BMS yang terpasang. Bit lain ditampilkan sebagai nomor bit."
+  },
   "protection": {
     "debounceSamples": 3,
     "clearDebounceSamples": 3,
     "tripCurrentDeadband": 0.2,
     "tripInferenceEnabled": true
   },
-
+  "temperature": {
+    "calibration": {
+      "version": "NTC-REV4",
+      "method": "two_point",
+      "pointsC": [19.5, 29.0],
+      "verified": false,
+      "note": "Koefisien berada di firmware Mega. Lerengnya berbeda antarsensor sehingga selisih suhu antarsel memuat galat kalibrasi. Isi ulang setelah keenam NTC dikalibrasi bersama, lihat docs/CALIBRATION_PROCEDURE.md bagian 8."
+    },
+    "plausibility": {
+      "outlierDeltaC": 15,
+      "coldOutlierDeltaC": 8,
+      "minSensorsForOutlier": 3,
+      "maxStepCPerSample": 5,
+      "restOutlierSamples": 5,
+      "restSpreadWarnC": 4,
+      "note": "Rentang sah memakai validation.temperature. Batas sisi dingin lebih ketat karena sel tidak mungkin jauh lebih dingin dari sel lain, sedangkan sisi panas dilonggarkan agar pemanasan nyata tidak disebut gangguan. Pembacaan panas tetap memicu alarm walaupun dinilai tidak wajar."
+    },
+    "fault": {
+      "windowSamples": 60,
+      "badSamples": 5,
+      "recoverySamples": 60,
+      "singleRecoverySamples": 3,
+      "hotConfirmSamples": 10,
+      "riseBaselineSamples": 10,
+      "stuckOtherDeltaC": 0.5,
+      "note": "Kanal dengan badSamples pembacaan tidak wajar dalam windowSamples dikunci SENSOR_FAULT sampai recoverySamples pembacaan wajar berturut-turut. Kanal terkunci baru dapat memicu alarm suhu setelah hotConfirmSamples pembacaan panas yang konsisten."
+    },
+    "excludedChannels": [],
+    "medianWindow": 3,
+    "emaAlpha": 0.35,
+    "stuckSamples": 120
+  },
   "validation": {
-    "nodeVoltage": { "min": 1.5, "max": 24.0 },
-    "cellVoltage": { "min": 2.0, "max": 4.0 },
-    "temperature": { "min": -20.0, "max": 100.0, "maxRateCPerSec": 15.0 },
-    "current": { "min": -25.0, "max": 25.0 },
-    "currentSpreadWarn": 1.0,
+    "nodeVoltage": {
+      "min": 1.5,
+      "max": 24
+    },
+    "cellVoltage": {
+      "min": 2,
+      "max": 4
+    },
+    "packVoltage": {
+      "min": 12,
+      "max": 24
+    },
+    "temperature": {
+      "min": -20,
+      "max": 100,
+      "maxRateCPerSec": 15
+    },
+    "current": {
+      "min": -100,
+      "max": 100
+    },
+    "currentSpreadWarn": 1,
     "bmsDeviationWarnV": 0.15,
     "requireMonotonicNodes": true
   },
-
+  "session": {
+    "idPrefix": "S",
+    "idDigits": 2,
+    "defaultCellSpacingMm": 19,
+    "autoResumeOnRestart": false
+  },
+  "testPlan": {
+    "loadVariantCounts": [
+      2,
+      4,
+      6
+    ],
+    "cellSpacingMm": [
+      16,
+      18,
+      19,
+      20,
+      22
+    ],
+    "workingFluids": [
+      {
+        "code": "NONE",
+        "label": "Tanpa fluida"
+      },
+      {
+        "code": "MET",
+        "label": "Metanol"
+      },
+      {
+        "code": "ASE",
+        "label": "Aseton"
+      },
+      {
+        "code": "CUSTOM",
+        "label": "Custom"
+      }
+    ],
+    "repetitions": 3,
+    "allowCustomRepetition": true,
+    "legacyCRates": [
+      {
+        "label": "0.4C",
+        "current": 8.8,
+        "durationMin": 150
+      },
+      {
+        "label": "0.6C",
+        "current": 13.2,
+        "durationMin": 100
+      },
+      {
+        "label": "0.8C",
+        "current": 17.6,
+        "durationMin": 75
+      }
+    ],
+    "legacyNote": "Pilihan lama untuk beban elektronik dan riwayat. Setpoint tidak mengoreksi sensor."
+  },
   "serial": {
     "path": "auto",
-    "autoDetectPatterns": ["ttyACM", "ttyUSB", "COM", "usbmodem", "usbserial"],
+    "autoDetectPatterns": [
+      "ttyACM",
+      "ttyUSB",
+      "COM",
+      "usbmodem",
+      "usbserial"
+    ],
     "baudRate": 115200,
-    "reconnectBackoffMs": [1000, 2000, 4000, 8000],
+    "reconnectBackoffMs": [
+      1000,
+      2000,
+      4000,
+      8000
+    ],
     "staleAfterMs": 5000,
     "verifyChecksum": true
   },
-
   "server": {
     "port": 3000,
     "host": "0.0.0.0"
   },
-
   "database": {
-    "path": "data/btms.sqlite"
+    "path": "data/btms.sqlite",
+    "simulationPath": "data/sim/btms-sim.sqlite",
+    "runtimeSnapshotIntervalMs": 5000
   },
-
   "mqtt": {
     "url": "mqtt://broker.hivemq.com:1883",
     "topic": "btms/its/cahyo/telemetry/raw",
-    "staleAfterMs": 5000
+    "staleAfterMs": 5000,
+    "reconnectPeriodMs": 3000,
+    "connectTimeoutMs": 10000,
+    "maxPayloadBytes": 8192,
+    "simTopic": "btms/its/cahyo/telemetry/sim",
+    "clientIdPrefix": "btms-v2"
   },
-
   "logging": {
     "intervalMs": 1000,
     "logDir": "data/logs",
     "eventDir": "data/events",
     "validationDir": "data/validation",
+    "reprocessedDir": "data/research/reprocessed",
     "sessionIndex": "data/sessions.json"
   },
-
   "chart": {
-    "liveWindowSec": 60,
+    "liveWindowSec": 300,
     "serverBufferSec": 10800,
-    "downsampleTarget": 1000
+    "downsampleTarget": 1500
   },
-
-  "testPlan": {
-    "cRates": [
-      { "label": "0.4C", "current": 8.8, "durationMin": 150 },
-      { "label": "0.6C", "current": 13.2, "durationMin": 100 },
-      { "label": "0.8C", "current": 17.6, "durationMin": 75 }
-    ],
-    "cellSpacingMm": [16, 18, 19, 20, 22],
-    "workingFluids": ["Metanol", "Aseton"],
-    "repetitions": 3
+  "simulator": {
+    "dataDir": "data/sim",
+    "publishIntervalMs": 1000,
+    "defaultScenario": "normal",
+    "defaultWirewoundCount": 4,
+    "initialSocPct": 95,
+    "ocvNote": "Kurva OCV pada simulator bersifat ILUSTRATIF untuk menguji perangkat lunak, bukan parameter baterai terukur."
+  },
+  "analysis": {
+    "mapeMinReferenceA": 0.5,
+    "regressionMinSpan": {
+      "currentA": 1,
+      "voltageV": 0.5,
+      "note": "Regresi dan R² hanya dihitung bila nilai pembanding bervariasi minimal sebesar ini."
+    },
+    "restCurrentA": 0.3,
+    "recoveryWindowS": 600,
+    "compareGridPoints": 600,
+    "compareMaxGapS": 30,
+    "initialConditionWarn": {
+      "voltageV": 0.1,
+      "socPct": 5,
+      "temperatureC": 3
+    },
+    "steadyWindow": {
+      "minSamples": 5,
+      "maxStepA": 0.2,
+      "excludeAroundStepSamples": 3
+    },
+    "dcResistance": {
+      "windowSamples": 5,
+      "minDeltaA": 2,
+      "maxTransitionS": 15,
+      "note": "ESTIMATED DC RESISTANCE = −ΔV/ΔI dari rata-rata windowSamples sampel sebelum dan sesudah langkah beban. Bukan resistansi internal elektrokimia."
+    }
+  },
+  "ingest": {
+    "dedupeWindowMs": 10000,
+    "outOfOrderSeqWindow": 128,
+    "clockWindowSize": 120,
+    "clockMaxOffsetJumpMs": 5000,
+    "rebootUptimeDropMs": 1000,
+    "allowedDeviceIds": [],
+    "allowedDeviceIdsNote": "Kosong = semua device_id diterima. Isi mis. [\"BTMS_ESP32S3\"] untuk menolak payload asing di broker publik.",
+    "rejectLog": {
+      "enabled": true,
+      "maxPerMinute": 60,
+      "note": "Payload yang ditolak disimpan bersama kode alasan. Batas per menit mencegah broker publik memenuhi database."
+    }
+  },
+  "calibrationCapture": {
+    "captureDurationS": 10,
+    "minSamples": 5,
+    "maxStdA": 0.25,
+    "minSpanA": 1,
+    "zeroReferenceMaxA": 0.05,
+    "saneGain": {
+      "min": 0.5,
+      "max": 2
+    },
+    "note": "Faktor kalibrasi baru tidak pernah diterapkan otomatis; wajib disetujui operator. Data mentah tidak diubah."
   }
 }

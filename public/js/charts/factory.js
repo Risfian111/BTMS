@@ -2,6 +2,8 @@
 // Sumbu x numerik (epoch ms) supaya titik historis dan titik live bisa
 // digabung tanpa konversi. Satu chart = satu sumbu y (tidak ada dual-axis).
 
+import { num } from "../format.js";
+
 const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 
 export function seriesColor(i) {
@@ -51,9 +53,8 @@ export function lineDataset(label, color, opts = {}) {
     pointHoverBorderWidth: 2,
     pointHoverBackgroundColor: color,
     pointHoverBorderColor: "#fff",
-    tension: 0.3,
-    cubicInterpolationMode: "monotone",
-    spanGaps: true,
+    tension: 0,
+    spanGaps: false,
     ...opts
   };
 }
@@ -95,7 +96,7 @@ function baseOptions(yTitle, unit) {
       y: {
         border: { display: false },
         title: { display: false },
-        ticks: { color: t.text3, maxTicksLimit: 5, font: { size: 11.5 }, padding: 8, callback: (v) => `${+v.toFixed(4)}${yTitle ? ` ${yTitle}` : ""}` },
+        ticks: { color: t.text3, maxTicksLimit: 5, font: { size: 11.5 }, padding: 8, callback: (v) => `${String(+v.toFixed(4)).replace("-", "−")}${yTitle ? ` ${yTitle}` : ""}` },
         grid: { color: t.grid, drawTicks: false },
         grace: "8%"
       }
@@ -118,7 +119,7 @@ function baseOptions(yTitle, unit) {
             ? timeTick(items[0].parsed.x) : items[0]?.label,
           label: (item) => {
             const v = item.parsed.y;
-            return ` ${item.dataset.label}: ${Number.isFinite(v) ? v.toFixed(item.dataset.decimals ?? 2) : "--"}${unit ? ` ${unit}` : ""}`;
+            return ` ${item.dataset.label}: ${num(v, item.dataset.decimals ?? 2)}${unit ? ` ${unit}` : ""}`;
           }
         }
       }
@@ -149,7 +150,7 @@ export function makeSpark(canvas, color) {
   if (!canvas) return null;
   return new Chart(canvas, {
     type: "line",
-    data: { datasets: [lineDataset("", color, { borderWidth: 2, pointHoverRadius: 0, tension: 0.35 })] },
+    data: { datasets: [lineDataset("", color, { borderWidth: 2, pointHoverRadius: 0 })] },
     options: {
       animation: false, responsive: true, maintainAspectRatio: false, parsing: false, normalized: true,
       events: [],
@@ -157,6 +158,23 @@ export function makeSpark(canvas, color) {
       scales: { x: { type: "linear", display: false }, y: { display: false, grace: "15%" } },
       plugins: { legend: { display: false }, tooltip: { enabled: false } }
     }
+  });
+}
+
+/** Legenda yang dapat diklik untuk menyembunyikan atau menampilkan seri. */
+export function makeLegend(el, chart) {
+  if (!el || !chart) return;
+  el.innerHTML = chart.data.datasets.map((ds, i) =>
+    `<button type="button" data-i="${i}" aria-pressed="true"><i style="background:var(--s${ds.colorSlot + 1})"></i>${ds.label}</button>`).join("");
+  el.addEventListener("click", (e) => {
+    const btn = e.target.closest("button");
+    if (!btn) return;
+    const i = Number(btn.dataset.i);
+    const show = !chart.isDatasetVisible(i);
+    chart.setDatasetVisibility(i, show);
+    btn.classList.toggle("off", !show);
+    btn.setAttribute("aria-pressed", String(show));
+    chart.update("none");
   });
 }
 

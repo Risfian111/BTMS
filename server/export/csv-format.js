@@ -24,40 +24,53 @@ const FORMULA_START = /^[=+\-@\t\r]/;
  */
 function parseCsv(text, delimiter = ',') {
   const src = String(text).replace(/^\uFEFF/, '');
+  const { length } = src;
+  const stop = delimiter.charCodeAt(0);
   const rows = [];
   let row = [];
-  let field = '';
   let i = 0;
-  let quoted = false;
-  let atRecordStart = true;
 
-  while (i < src.length) {
-    const ch = src[i];
-    if (atRecordStart && !quoted && ch === '#') {
+  while (i < length) {
+    if (!row.length && src[i] === '#') {
       let end = src.indexOf('\n', i);
-      if (end === -1) end = src.length;
+      if (end === -1) end = length;
       rows.push([src.slice(i, end).replace(/\r$/, '')]);
       i = end + 1;
       continue;
     }
-    atRecordStart = false;
-    if (quoted) {
-      if (ch === '"') {
-        if (src[i + 1] === '"') { field += '"'; i += 2; continue; }
-        quoted = false; i++; continue;
+    let field = '';
+    if (src[i] === '"') {
+      i++;
+      for (;;) {
+        const quote = src.indexOf('"', i);
+        if (quote === -1) { field += src.slice(i); i = length; break; }
+        field += src.slice(i, quote);
+        i = quote + 1;
+        if (src[i] !== '"') break;
+        field += '"';
+        i++;
       }
-      field += ch; i++; continue;
     }
-    if (ch === '"' && field === '') { quoted = true; i++; continue; }
-    if (ch === delimiter) { row.push(field); field = ''; i++; continue; }
-    if (ch === '\r' || ch === '\n') {
-      row.push(field); rows.push(row); row = []; field = '';
-      if (ch === '\r' && src[i + 1] === '\n') i++;
-      i++; atRecordStart = true; continue;
+    // Potongan teks diambil sekaligus, bukan per karakter: berkas sesi
+    // beberapa jam berukuran belasan MB.
+    const from = i;
+    let code = 0;
+    while (i < length && (code = src.charCodeAt(i)) !== stop && code !== 10 && code !== 13) i++;
+    field += src.slice(from, i);
+    if (i >= length) {
+      if (field !== '' || row.length) { row.push(field); rows.push(row); }
+      return rows;
     }
-    field += ch; i++;
+    row.push(field);
+    if (code === stop) {
+      // Pemisah di akhir berkas berarti satu field kosong lagi.
+      if (++i === length) { row.push(''); rows.push(row); }
+      continue;
+    }
+    rows.push(row);
+    row = [];
+    i += code === 13 && src[i + 1] === '\n' ? 2 : 1;
   }
-  if (field !== '' || row.length) { row.push(field); rows.push(row); }
   return rows;
 }
 
@@ -83,6 +96,12 @@ function quoteField(text, delimiter) {
 }
 
 /** Satu baris CSV: setiap field dinetralkan dari formula lalu di-quote bila perlu. */
+function canonicalRow(fields) {
+  // Payload mentah tidak boleh diberi awalan atau dikonversi menjadi angka.
+  return fields.map(v => quoteField(v == null || (typeof v === 'number' && !Number.isFinite(v))
+    ? '' : String(v), ',')).join(',');
+}
+
 function formatRow(fields, delimiter = '\t') {
   return fields.map((f) => quoteField(neutralizeFormula(f), delimiter)).join(delimiter);
 }
@@ -99,4 +118,4 @@ function toExcelCsv(content) {
   return encodeExcelCsv(rows.map((r) => formatRow(r)));
 }
 
-module.exports = { parseCsv, isNumericText, neutralizeFormula, formatRow, encodeExcelCsv, toExcelCsv };
+module.exports = { canonicalRow, parseCsv, isNumericText, neutralizeFormula, formatRow, encodeExcelCsv, toExcelCsv };

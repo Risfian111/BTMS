@@ -1,291 +1,178 @@
-# BTMS-LHP Battery Monitoring & Protection Dashboard
+# BTMS: Dashboard Baterai LiFePO4 dengan Loop Heat Pipe
 
-Dashboard monitoring dan proteksi baterai LiFePO4 6S 30Ah pada plant
-Battery Thermal Management System berbasis Loop Heat Pipe.
+Sistem akuisisi, pemantauan, peringatan, dan pengolahan data untuk pengujian discharge baterai LiFePO4 6S1P dengan pendinginan Loop Heat Pipe (LHP).
 
 Cahyo Okto Risfian / 2042231044
-Departemen Teknik Instrumentasi, Fakultas Vokasi, ITS
+Departemen Teknik Instrumentasi, Fakultas Vokasi, Institut Teknologi Sepuluh Nopember
 
-## Peran tiap lapisan
+> **Dashboard tidak dapat memutus arus.** Proteksi fisik hanya dilakukan JK BMS. Bacalah [prosedur pengujian](docs/DISCHARGE_TEST_PROCEDURE.md) sebelum memasang beban.
 
-| Lapisan | Peran |
+## 1. Gambaran sistem
+
+```mermaid
+flowchart LR
+  S["Baterai, JK BMS,<br/>INA226, 6 NTC"] --> M["Arduino Mega 2560"]
+  M -->|"CAN"| E["ESP32-S3"]
+  E -->|"UART"| H["Nextion"]
+  E -->|"MQTT"| N["Server Node.js"]
+  N --> D[("SQLite dan CSV")]
+  N --> W["Dashboard"]
+  D --> X["Excel"]
+```
+
+| Parameter | Nilai |
 |---|---|
-| Arduino Mega 2560 | monitoring dan anunsiasi. Mendeteksi, TIDAK memutus arus |
-| JK BMS | proteksi. Memutus MOSFET discharge |
-| Node.js | akuisisi, validasi, perhitungan, logging, penyajian |
-| Nextion HMI | tampilan lokal di sisi plant |
+| Baterai | LiFePO4 6S1P, 19.2 V nominal |
+| Kapasitas nameplate / efektif | 30 Ah / 22 Ah (dasar C-rate dan SoC, belum diuji) |
+| Proteksi fisik | JK BMS 4–8S, RS485 Modbus |
+| Sensor arus | INA226 0x40 dengan shunt 100 A / 75 mV |
+| Sensor suhu | 6 NTC 10K B3950 |
+| Beban | 2, 4, atau 6 wirewound 3.3 Ω 100 W paralel |
+| Laju sampel | sekitar 1 Hz |
 
-Dashboard menampilkan `ALARM` bila ambang di `config/system.json`
-terlampaui (dihitung server dari data sensor), dan `BMS TRIP` bila BMS
-memutus arus. Keduanya tidak pernah disamakan. `BMS TRIP` hanya pasti bila
-status BMS terbaca (jalur serial RS-485). Payload MQTT saat ini tidak
-mengirim status MOSFET, sehingga trip di jalur MQTT hanya dapat
-**diperkirakan** dari arus yang jatuh ke ~0 A selama sesi berjalan. Trip
-seperti itu selalu ditandai "perkiraan" di dashboard, event, dan database
-(`source: inferred`).
+Rinciannya ada pada [HARDWARE_CONFIGURATION.md](docs/HARDWARE_CONFIGURATION.md) dan [SYSTEM_ARCHITECTURE.md](docs/SYSTEM_ARCHITECTURE.md).
 
-## Instalasi
+## 2. Menjalankan di Windows
 
-```bash
-npm install
-```
+**Kebutuhan:** Windows 10 atau 11, [Node.js](https://nodejs.org) 22.12 atau lebih baru, dan sisa disk minimal 5 GB.
 
-`serialport` memerlukan build tools. Bila gagal di Windows, pasang
-Visual Studio Build Tools terlebih dahulu. Server tetap dapat dijalankan
-dalam mode simulasi tanpa `serialport`.
-
-## Menjalankan
-
-```bash
-npm start          # membaca Arduino dari port serial (deteksi otomatis)
-npm run sim        # mode simulasi, tanpa hardware
-npm run sim:knee   # simulasi dimulai di ujung discharge, untuk menguji alarm
-```
-
-Buka http://localhost:3000
-
-## MQTT dan database
-
-Backend secara default berlangganan ke HiveMQ Public Broker pada topic
-`btms/its/cahyo/telemetry/raw`, sesuai firmware ESP32-S3. Konfigurasikan
-broker dan topic lewat environment sebelum menjalankan server:
+Buka PowerShell pada folder proyek:
 
 ```powershell
-$env:MQTT_URL = 'mqtt://broker.hivemq.com:1883'
-$env:MQTT_TOPIC = 'btms/its/cahyo/telemetry/raw'
-$env:MQTT_USERNAME = 'nama-pengguna' # opsional
-$env:MQTT_PASSWORD = 'kata-sandi'    # opsional
+npm install                          # sekali saja
+Copy-Item .env.example .env          # sekali saja, lalu isi seperlunya
 npm start
 ```
 
-| Variabel | Fungsi |
+Buka `http://localhost:3000`. Lencana kanan atas harus bertuliskan **Live · MQTT** ketika ESP32-S3 mengirim data.
+
+- Hentikan server dengan `Ctrl+C`. Sesi yang masih berjalan akan ditutup dan disimpan.
+- Bila PowerShell menolak `npm`, gunakan `npm.cmd install` dan `npm.cmd start`.
+- Visual Studio tidak diperlukan. Berkas `.npmrc` mengatur agar npm memakai berkas biner bawaan paket.
+- Kesalahan lain dibahas pada [TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
+
+### Mencoba tanpa perangkat
+
+```powershell
+npm run sim            # discharge normal
+npm run sim:knee       # mendekati akhir discharge, untuk mencoba alarm
+```
+
+Data simulasi disimpan terpisah pada `data/sim` dan selalu diberi tanda. Data itu tidak pernah masuk ke database pengujian.
+
+## 3. Pengaturan
+
+| Berkas | Isi |
 |---|---|
-| `MQTT_URL` | URL broker. Default dari `config/system.json` (`mqtt.url`) |
-| `MQTT_TOPIC` | topic telemetri. Default dari `mqtt.topic` |
-| `MQTT_USERNAME`, `MQTT_PASSWORD` | autentikasi broker, opsional |
-| `BTMS_SOURCE` | `mqtt` (default) atau `serial` |
-| `BTMS_DB_PATH`, `PORT` | lokasi SQLite dan port HTTP, opsional |
+| `.env` | Broker MQTT, port, login, folder data. Tidak ikut Git |
+| `config/system.json` | Parameter baterai, beban, kompensasi R100, polaritas, batas proteksi, dan validasi |
 
-Variabel di atas harus diset di shell sebelum `npm start`. Server **tidak**
-membaca berkas `.env` secara otomatis. Jangan menulis kredensial di
-`config/system.json` atau di kode.
+`config/system.json` adalah satu-satunya sumber parameter. Setelah mengubahnya, mulai ulang server. Bila koefisien arus atau suhu berubah, jalankan `node tools/sync-firmware.js` agar firmware memakai angka yang sama.
 
-**TLS.** Klien MQTT (mqtt.js) memilih TLS dari skema URL. Pakai
-`mqtts://host:8883` (TCP + TLS) atau `wss://host:8884/mqtt` (WebSocket + TLS);
-nomor port mengikuti broker yang dipakai. Sertifikat broker diverifikasi
-dengan daftar CA bawaan Node.js. Untuk broker dengan CA privat, tambahkan CA
-tersebut lewat variabel bawaan Node.js `NODE_EXTRA_CA_CERTS=path\ke\ca.pem`.
-Sertifikat klien (mutual TLS) dan opsi TLS lain belum dapat dikonfigurasi.
-Dengan `mqtt://` tanpa TLS, username dan password dikirim tanpa enkripsi.
+Broker bawaan bersifat publik, sehingga siapa pun dapat membaca dan mengirim data pada topic yang sama. Untuk pengujian resmi, gunakan broker dengan login melalui `MQTT_URL`, `MQTT_USERNAME`, `MQTT_PASSWORD`, dan `MQTT_TLS`, serta isi `ingest.allowedDeviceIds`.
 
-Dashboard menampilkan broker, topic, dan status TLS pada tooltip badge
-koneksi. URL yang dikirim ke browser dan `/api/health` sudah dibersihkan
-dari kredensial bila kredensial ditulis di dalam URL
-(`mqtts://user:pass@host`), tetapi cara yang disarankan tetap
-`MQTT_USERNAME`/`MQTT_PASSWORD`.
+## 4. Melakukan pengujian
 
-HiveMQ Public tidak menyediakan privasi topic atau autentikasi pada koneksi
-ini. Siapa pun yang mengetahui topic dapat membaca atau mengirim pesan di
-topic tersebut, termasuk memalsukan telemetri. Jangan kirim data sensitif.
-Untuk penggunaan terlindungi, gunakan broker privat dengan TLS, autentikasi,
-dan ACL per topic. Firmware ESP32 juga harus diubah ke broker yang sama;
-perubahan itu di luar repositori dashboard ini.
+1. Periksa rangkaian, polaritas arus, dan keenam NTC.
+2. Buka halaman **Sesi**, isi pengaturan uji, lalu baca hasil pemeriksaan beban.
+3. Mulai sesi, tunggu baseline, baru sambungkan beban.
+4. Centang **Beban masih diminta aktif** setelah beban tersambung.
+5. Hapus centang itu sebelum melepas beban, lalu tunggu fase pemulihan.
+6. Selesaikan sesi dan unduh workbook Excel.
 
-Firmware ESP32 mengirim tegangan enam sel, `total_cell_voltage`, pembacaan INA
-pack/shunt, arus BMS, suhu NTC enam kanal beserta flag validitas, `alarm_bits`,
-dan `seq`. Jika tegangan INA pack tidak valid tetapi keenam sel valid, dashboard
-menampilkan jumlah tegangan sel sebagai estimasi dan menandainya `Σ sel`.
-Suhu NTC dipetakan per sel; sensor invalid atau di luar rentang ditampilkan
-kosong. Dashboard menghitung delta tegangan serta integrasi Ah/Wh selama sesi.
-`alarm_bits` disimpan mentah dan tidak ditafsirkan menjadi OV/UV/OC/OT sebelum
-definisi tiap bit ditetapkan. Payload ini tidak mengirim SOC BMS atau status
-MOSFET, sehingga SoC hanya estimasi dari muatan sesi dan trip langsung dari BMS
-tidak dapat dipastikan dari payload ini. Payload sebelumnya juga tetap
-didukung. Untuk memakai akuisisi serial lama, jalankan dengan `BTMS_SOURCE=serial`;
-mode simulator memakai `npm run sim`.
+Langkah lengkap, batas penghentian, dan risikonya ada pada [DISCHARGE_TEST_PROCEDURE.md](docs/DISCHARGE_TEST_PROCEDURE.md).
 
-Setiap payload MQTT disimpan bersama telemetry ternormalisasi ke
-`data/btms.sqlite`. Metadata sesi, ringkasan akhir, dan event proteksi juga
-disimpan di sana; CSV dan `data/sessions.json` tetap dibuat untuk kompatibilitas.
-Endpoint `/api/health` menampilkan sumber aktif serta jumlah data SQLite.
-Sampel terbaru dapat dibaca dari `/api/database/telemetry?limit=100`; filter
-dengan `session_id` untuk mengambil sampel sesi tertentu. Ringkasan dan event
-sesi tersedia di `/api/database/sessions/:id`.
+## 5. Membaca nilai arus
 
-## Ekspor data (Excel dan CSV)
-
-| Lokasi | Tombol | Isi |
-|---|---|---|
-| Sesi → Riwayat Sesi | **Excel (.xlsx)** | workbook satu sesi |
-| Sesi → Riwayat Sesi | **CSV**: Data · Event · Validasi | salinan CSV per berkas yang ada |
-| Database → Sampel | **Excel (.xlsx)**, **CSV** | seluruh sampel sesuai filter perangkat, sesi, dan rentang tanggal |
-
-Tombol nonaktif dan menampilkan lama proses selama ekspor berjalan. Berkas baru
-diunduh setelah server selesai membuatnya. Jumlah baris ditampilkan setelah
-berhasil. Filter yang tidak cocok dengan sampel apa pun dijawab "Tidak ada sampel
-yang cocok dengan filter." tanpa berkas.
-
-**Workbook sesi** (`<nama berkas sesi>.xlsx`):
-
-- `Ringkasan`: identitas sesi (mode simulasi/hardware, mulai/selesai, durasi,
-  C-rate, jarak sel, fluida, ulangan, operator, catatan, jumlah sampel),
-  ringkasan hasil dari database bila tersimpan, seluruh metadata `#` berkas CSV,
-  dan daftar isi workbook.
-- `Data`: seluruh baris berkas `data/logs`, tanpa downsampling, dengan header asli.
-  Kolom `timestamp_lokal` (tanggal Excel, zona waktu server) ditambahkan sebelum
-  `timestamp` UTC asli.
-- `Event` dan `Validasi`: hanya ada bila berkasnya ada di `data/events` /
-  `data/validation`.
-
-**Workbook database** (`btms_database_<perangkat>[_<sesi>]_<awal>_sd_<akhir>.xlsx`):
-sheet `Ringkasan` (filter, jumlah, rentang data) dan `Data` (satu baris per
-sampel, urut waktu). Kolom `Data` berisi waktu lokal dan UTC, perangkat, sumber,
-sesi, seq, besaran pack, Ah/Wh, min/maks/ΔV sel, suhu, status, `alarm_bits`
-mentah, serta per sel: tegangan, validitas tegangan, suhu, validitas NTC, dan
-tegangan BMS. Bila hasil melebihi 1.048.575 baris, data dilanjutkan ke sheet
-`Data (2)` dan seterusnya.
-
-Format workbook: header tebal berwarna (biru = angka, hijau = waktu,
-abu-abu = teks/status), baris header dibekukan, filter aktif, lebar kolom
-mengikuti isi, format angka per besaran (V `0.0000`, A `0.000`, W `0.00`,
-°C `0.00`, Ah `0.0000`, Wh `0.000`). Semua nilai ditulis sebagai angka, tanggal,
-atau teks, tidak pernah sebagai formula.
-
-**CSV untuk Excel** memakai UTF-16LE dengan BOM dan pemisah **tab**. Format ini
-diuji pada Excel 16 dengan locale en-ID (pemisah daftar `;`, desimal `,`):
-
-- UTF-8 dengan baris `sep=,` memang memisahkan kolom, tetapi Excel lalu
-  mengabaikan BOM. Akibatnya `—`, `Σ`, dan `°` rusak, dan `"=1+1"` dievaluasi
-  sebagai formula.
-- UTF-8 dengan koma memasukkan semua kolom ke kolom A.
-
-Baris metadata `#` tetap satu sel. Teks yang diawali `=`, `+`, `-`, atau `@`
-diberi awalan `'` agar tidak dibaca sebagai formula, sedangkan angka (termasuk
-negatif) tidak diubah. Pada locale berdesimal koma, angka di CSV terbaca sebagai
-teks oleh Excel. Untuk analisis angka di Excel, pakai `.xlsx`.
-
-Berkas CSV kanonis di `data/logs`, `data/events`, dan `data/validation` tidak
-diubah. Berkas aslinya (UTF-8, koma, untuk pandas/Origin) tetap tersedia di
-`/api/files/<data|events|validation>/<nama>`. Tautan di dashboard memakai
-`?excel=1`. Endpoint ekspor:
-
-- `GET /api/sessions/:id/export.xlsx`
-- `GET /api/database/export?format=xlsx|csv&device=&session=&from=&to=`
-
-## Kualitas data di dashboard
-
-| Kondisi | Tampilan |
+| Label | Arti |
 |---|---|
-| Belum ada sampel | badge koneksi abu-abu (`Menunggu data MQTT`, `Menghubungkan broker`, `Mencari perangkat`); teks `Menunggu data…` |
-| Data mengalir | badge hijau `Live · MQTT/Serial/Simulasi`; `Diperbarui HH:MM:SS` |
-| Tidak ada sampel baru > 5 dtk | badge kuning `Data basi · N dtk`, banner kuning, angka diredupkan, status sistem diberi `· tidak terkini` dan tidak lagi hijau |
-| Socket ke server terputus | badge merah `Server terputus`, banner merah, angka diredupkan |
-| Kanal tidak valid | nilai `--` dengan label `Tidak valid`; kartu sel `Tidak valid`; `Suhu tidak valid` per sel; jumlah NTC valid (`4/6 NTC`) di kartu Suhu Maks |
-| Parameter proteksi tanpa data | `Tanpa data` (abu-abu), bukan `Normal`. Status sistem `Data tidak lengkap` |
+| **INA226 mentah** | Keluaran sensor sebelum kompensasi. Sekitar 37 % terlalu rendah karena R100 |
+| **INA226 EST** | Nilai setelah kompensasi R100, dengan persamaan yang sama seperti HMI. Berstatus UNVERIFIED |
+| **JK BMS** | Pembacaan BMS, dipakai sebagai pembanding |
 
-Sumber tegangan pack ditampilkan sebagai tag di kartu Tegangan Pack:
-`INA · terukur`, `Σ sel · estimasi` (INA pack tidak valid, keenam sel
-valid), atau `Tidak valid`. Arahkan kursor ke tag untuk penjelasan.
+Arus discharge bernilai positif dan arus charge bernilai negatif. Kesesuaian INA226 EST dengan JK BMS belum membuktikan ketelitian, karena koefisiennya berasal dari JK BMS. Penjelasannya ada pada [CURRENT_COMPENSATION_R100.md](docs/CURRENT_COMPENSATION_R100.md).
 
-SoC di Ringkasan dan Daya adalah **estimasi sesi**: `100 − Ah sesi /
-kapasitas × 100`, dengan anggapan baterai penuh saat sesi dimulai. Nilai ini
-bukan SoC BMS dan hanya dihitung saat sesi berjalan.
+Nilai yang tidak sah ditampilkan sebagai `--` dan disimpan kosong, bukan nol.
 
-Halaman Proteksi memuat panel **Status BMS** yang menampilkan apa adanya:
-cara deteksi trip (`Dari BMS`, `Perkiraan`, atau `Tidak tersedia`), status
-trip, arus BMS, `alarm_bits` mentah dalam heksadesimal (belum dipetakan ke
-OV/UV/OC/OT), dan SoC BMS (`Tidak tersedia` pada payload MQTT saat ini).
+## 6. Hasil dan penyimpanan
 
-Perilaku proteksi saat data hilang:
-
-- arus yang tidak terbaca (INA tidak valid atau CAN terputus) **tidak**
-  dianggap arus nol, sehingga tidak memicu trip perkiraan;
-- ALARM yang sedang aktif tidak dianggap pulih hanya karena kanalnya berhenti
-  mengirim data. ALARM baru selesai setelah sampel valid berada di bawah
-  ambang sebanyak `clearDebounceSamples`.
-
-## Pengujian
-
-```bash
-npm run test:mqtt              # uji adaptor MQTT dan penyimpanan SQLite
-npm run test:protection        # uji status proteksi, trip perkiraan, URL broker
-npm run test:sim-db            # simulator -> SQLite (DB sementara)
-npm run test:export            # format CSV + workbook sesi/database via HTTP (data sementara)
-node tools/test-integration.js # uji integrasi backend penuh
-```
-
-`test-integration.js` menulis CSV dan `sessions.json` ke `data/` relatif
-terhadap direktori kerja. Jalankan dari folder sementara bila tidak ingin
-menambah sesi uji ke data proyek. Script `npm run test:pipeline` masih
-tercantum di `package.json`, tetapi berkas `tools/test-pipeline.js` tidak
-ada di repositori ini.
-
-## Konfigurasi
-
-Seluruh ambang berada di `config/system.json`. Tidak ada nilai ambang
-yang di-hardcode di modul lain. Nilai yang sama harus disalin ke
-konstanta di firmware Arduino.
-
-Halaman Proteksi menampilkan ambang aktif secara **hanya-baca**. Tidak ada
-API untuk mengubah ambang dari dashboard. Ubah `config/system.json`, lalu
-restart server. Konfigurasi divalidasi saat start, dan server menolak
-berjalan bila nilainya tidak konsisten.
-
-`config/calibration.json` berisi offset per kanal dan sengaja dipisah
-karena sering diubah selama tahap validasi sensor. Kalibrasi ini hanya
-diterapkan pada sumber serial/simulator. Adaptor MQTT tidak memakainya.
-Muat ulang tanpa restart:
-
-```bash
-curl -X POST localhost:3000/api/config/reload-calibration
-```
-
-Ditolak bila ada sesi berjalan, agar data tidak berubah acuan di tengah file.
-Perhatikan bahwa endpoint ini memuat ulang **seluruh** konfigurasi
-(`system.json` juga) dan membuat ulang mesin proteksi, sehingga daftar event
-di memori server dikosongkan. Event yang sudah tersimpan di SQLite tetap ada.
-Karena efek samping ini, endpoint tersebut sengaja tidak dipasang sebagai
-tombol di dashboard.
-
-## Komunikasi Arduino
-
-Serial USB 115200. Satu baris JSON ber-checksum XOR per detik:
-
-```
-#{"s":1274,"t":764512,"vn":[...],"i":[...],"tc":[...],...}*4B
-```
-
-`vn` adalah TEGANGAN SIMPUL KUMULATIF, bukan tegangan sel. Tegangan sel
-dihitung di server sebagai selisih dua simpul berurutan, karena enam
-INA226 berbagi GND dan TCA9548A tidak memberi isolasi galvanik.
-
-Baris berawalan `!` adalah pesan informasi firmware dan diabaikan parser.
-
-## Troubleshooting
-
-| Gejala | Penyebab dan solusi |
+| Lokasi | Isi |
 |---|---|
-| Link SEARCHING terus | port tidak terdeteksi. Isi `serial.path` secara eksplisit di `system.json` |
-| Port terbuka tapi tidak ONLINE | baud salah, atau firmware lama yang masih mencetak tabel ASCII |
-| Semua sel bernilai sama besar dan naik | `vn` dibaca sebagai tegangan sel. Periksa wiring VBUS |
-| Peringatan `node_not_monotonic` | kanal TCA9548A salah pemetaan, atau satu INA226 gagal |
-| Ah mereset di tengah uji | membuka port serial me-reset Arduino via DTR. Sambungkan dashboard sebelum discharge, atau potong jumper RESET-EN |
-| Sebaran arus antar kanal besar | satu shunt longgar atau butuh kalibrasi offset |
-| Kolom BMS kosong | RS-485 belum dipetakan. Lihat bagian 10 firmware |
+| `data/btms.sqlite` | Seluruh sampel, payload asli, sesi, dan kejadian |
+| `data/logs/` | CSV setiap sesi |
+| `data/events/`, `data/validation/` | Kejadian dan titik validasi setiap sesi |
+| `data/research/` | Indeks sesi dan hasil pengolahan ulang |
 
-## Status pengerjaan
+Workbook Excel satu sesi memuat 15 lembar dan 13 grafik. Lihat [EXCEL_EXPORT_GUIDE.md](docs/EXCEL_EXPORT_GUIDE.md).
 
-- [x] STEP 1-7 analisis sampai skema data
-- [x] STEP 8 backend
-- [x] STEP 9-14 frontend: halaman Ringkasan, Sel, Termal, Daya, Proteksi,
-      Sesi (mulai/selesai, validasi sensor, ringkasan sesi terakhir, unduh
-      CSV), Analisis (matriks rencana uji, perbandingan sesi), dan Database
-      (riwayat, tabel sampel, ekspor Excel/CSV)
-- [ ] STEP 15 README lengkap: bagian MQTT, kualitas data, dan konfigurasi
-      sudah diperbarui; dokumen di `docs/` belum seluruhnya diselaraskan
+Data pada folder ini tidak boleh diedit atau dihapus. Cadangkan setelah setiap hari pengujian, saat server berhenti.
 
-Menunggu dukungan perangkat/protokol:
+## 7. Menggunakan data versi lama
 
-- SoC BMS dan status MOSFET/trip langsung pada payload MQTT
-- spesifikasi arti tiap bit `alarm_bits` dari firmware/BMS
-- tegangan sel per BMS (kolom "BMS" di halaman Sel) pada payload MQTT
+```powershell
+# menyalin CSV dan indeks sesi dari folder lama
+npm run history:copy -- "..\btms-dashboard\data"
+# mengolah ulang satu sesi dari payload lengkap pada database lama
+npm run reprocess -- --db "..\btms-dashboard\data\btms.sqlite" --session S06 --ina-polarity discharge_negative --compensation r100 --reason "alasan"
+# menampilkan hasil pengolahan ulang yang sudah ada
+npm run reprocess -- --list
+```
+
+Tutup server versi lama sebelum membaca databasenya. Tanpa `--db`, pengolahan memakai CSV yang kehilangan sekitar 20 % baris.
+
+Folder sumber hanya dibaca. Hasil pengolahan ulang disimpan sebagai data baru, sedangkan data lama tidak berubah. Lihat [DATABASE_MIGRATION.md](docs/DATABASE_MIGRATION.md) dan [DATA_PROCESSING_METHOD.md](docs/DATA_PROCESSING_METHOD.md).
+
+## 8. Perintah lain
+
+| Perintah | Fungsi |
+|---|---|
+| `npm test` | Seluruh pengujian perangkat lunak |
+| `npm run test:pipeline`, `test:mqtt`, `test:protection`, `test:sim-db`, `test:export`, `test:loopback` | Bagian dari pengujian tersebut |
+| `npm run test:firmware` | Memeriksa kesamaan parameter dan mengompilasi firmware. Memerlukan Arduino CLI. Tidak melakukan flashing |
+| `npm run calibrate -- …` | Menghitung kandidat koefisien dari titik validasi. Tidak mengubah konfigurasi |
+
+Pengujian memakai folder dan database sementara, serta broker lokal. Pengujian tidak mengirim apa pun ke broker sungguhan.
+
+## 9. Struktur folder
+
+| Folder | Isi |
+|---|---|
+| `server/`, `config/`, `migrations/` | Server, parameter, dan skema database |
+| `public/` | Dashboard |
+| `arduino/` | Firmware Mega dan ESP32-S3 |
+| `aplikasi/battery_monitoring_app/` | Aplikasi Flutter |
+| `tools/`, `tests/` | Alat baris perintah dan pengujian |
+| `docs/` | Dokumentasi |
+
+## 10. Dokumentasi
+
+| Dokumen | Isi |
+|---|---|
+| [FINAL_REPORT](docs/FINAL_REPORT.md) | Laporan akhir revisi 2.1.0 dan checklist sebelum pengambilan data |
+| [SYSTEM_ARCHITECTURE](docs/SYSTEM_ARCHITECTURE.md) | Susunan sistem, aliran data, proteksi, API |
+| [HARDWARE_CONFIGURATION](docs/HARDWARE_CONFIGURATION.md) | Pin, sensor, beban, firmware |
+| [CAN_PROTOCOL](docs/CAN_PROTOCOL.md) | Frame CAN 0x100–0x10A |
+| [MQTT_SCHEMA](docs/MQTT_SCHEMA.md) | Isi payload skema 1 dan 2 |
+| [CURRENT_COMPENSATION_R100](docs/CURRENT_COMPENSATION_R100.md) | Pengaruh R100 dan persamaan kompensasi |
+| [CALIBRATION_PROCEDURE](docs/CALIBRATION_PROCEDURE.md) | Kalibrasi arus dan suhu |
+| [DATABASE_SCHEMA](docs/DATABASE_SCHEMA.md) | Tabel dan contoh kueri |
+| [DATABASE_MIGRATION](docs/DATABASE_MIGRATION.md) | Migrasi, cadangan, dan pengembalian |
+| [DISCHARGE_TEST_PROCEDURE](docs/DISCHARGE_TEST_PROCEDURE.md) | Prosedur pengujian 2, 4, dan 6 wirewound |
+| [DATA_PROCESSING_METHOD](docs/DATA_PROCESSING_METHOD.md) | Persamaan dan statistik |
+| [EXCEL_EXPORT_GUIDE](docs/EXCEL_EXPORT_GUIDE.md) | Isi workbook dan pemakaian untuk Bab 4 |
+| [TROUBLESHOOTING](docs/TROUBLESHOOTING.md) | Gejala dan tindakan |
+| [TEST_REPORT](docs/TEST_REPORT.md) | Hasil pengujian perangkat lunak |
+| [RESEARCH_DATA_INTEGRITY](docs/RESEARCH_DATA_INTEGRITY.md) | Aturan dan status data penelitian |
+| [KNOWN_LIMITATIONS](docs/KNOWN_LIMITATIONS.md) | Hal yang belum terbukti atau belum tersedia |
+
+Riwayat perubahan ada pada [CHANGELOG.md](CHANGELOG.md).
+
+## 11. Akses dari luar jaringan
+
+`start-online.bat` membuka dashboard melalui Cloudflare Tunnel dan memerlukan `cloudflared`. Isi `BTMS_AUTH_USER` dan `BTMS_AUTH_PASS` di `.env` lebih dahulu. Berkas itu tidak akan berjalan tanpa kata sandi.
+
+## 12. Status
+
+Perangkat lunak sudah diuji otomatis dan dengan rekaman data perangkat. Firmware REV5 dan REV8 baru dikompilasi, belum dipasang. Kompensasi arus dan kalibrasi suhu masih UNVERIFIED. Bacalah [KNOWN_LIMITATIONS.md](docs/KNOWN_LIMITATIONS.md) sebelum memakai hasil untuk kesimpulan.
+
+Lisensi: MIT.

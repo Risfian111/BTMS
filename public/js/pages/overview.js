@@ -1,8 +1,9 @@
 import { state } from "../store.js";
-import { num } from "../format.js";
+import { num, duration } from "../format.js";
 import { makeChart, makeSpark, lineDataset, seriesColor } from "../charts/factory.js";
 import { pushPoint, loadSeries, setWindow } from "../charts/streaming.js";
-import { $, setText, bindSeg, paramView, PARAMS } from "../ui.js";
+import { $, setText, bindSeg, paramView, renderMetrics, loadLabel, PARAMS, METHODS, DIRECTIONS, TEMP_STATUS } from "../ui.js";
+import { freshness } from "../freshness.js";
 import { cellLevel, cellFill } from "./cells.js";
 
 // Metrik yang bisa ditampilkan di chart "Tren Live".
@@ -56,12 +57,11 @@ export function initOverview() {
   });
 }
 
-function modeOf(current) {
-  const deadband = state.config?.protection?.tripCurrentDeadband ?? 0.2;
-  if (!Number.isFinite(current)) return "Tidak valid";
-  if (current < -deadband) return "Discharge";
-  if (current > deadband) return "Charge";
-  return "Diam";
+/** Teks, kelas, dan penjelasan arah arus untuk kartu utama. */
+function directionTag(current = {}) {
+  if (current.polarityMismatch) return ["Arah bertentangan", "crit", "INA226 dan JK BMS menunjukkan arah berlawanan. Besarnya ditampilkan, tetapi tidak diintegrasikan."];
+  if (!Number.isFinite(current.magnitude)) return ["Tidak valid", "crit", "Kanal arus utama tidak valid atau CAN terputus."];
+  return [DIRECTIONS[current.direction] ?? DIRECTIONS.UNKNOWN, current.direction === "UNKNOWN" ? "warn" : "", ""];
 }
 
 /** Tag kecil di kepala kartu KPI: teks, kelas warna, dan tooltip. */
@@ -77,10 +77,10 @@ function setTag(id, text, cls = "", title = "") {
 /** Sumber tegangan pack sesuai backend: INA langsung atau Σ sel (estimasi). */
 export function packVoltageSource(pack) {
   if (pack.voltageSource === "cell_sum") return {
-    text: "Σ sel · estimasi", cls: "warn",
+    text: "Jumlah sel", cls: "warn",
     title: "Estimasi dari jumlah tegangan enam sel karena pembacaan INA pack tidak valid. Bukan pengukuran langsung."
   };
-  if (pack.voltageSource === "ina_pack") return { text: "INA · terukur", cls: "", title: "Pengukuran langsung INA pack." };
+  if (pack.voltageSource === "ina_pack") return { text: "INA226", cls: "", title: "Pengukuran langsung INA226 pada terminal pack." };
   if (!Number.isFinite(pack.voltage)) return {
     text: "Tidak valid", cls: "crit",
     title: "INA pack tidak valid dan tidak semua tegangan sel valid, sehingga tegangan pack tidak dapat ditentukan."
@@ -97,15 +97,16 @@ export function renderOverview(d) {
   setTag("packVoltageSrc", src.text, src.cls, src.title);
   $("packVoltage")?.setAttribute("title", src.title);
 
-  setText("packCurrent", num(d.pack.current, 2));
-  const mode = modeOf(d.pack.current);
-  setTag("currentMode", mode, Number.isFinite(d.pack.current) ? "" : "crit",
-    Number.isFinite(d.pack.current) ? "" : "Arus tidak terbaca: INA pack tidak valid atau CAN terputus.");
+  const i = d.current ?? {};
+  setText("packCurrentLabel", i.method && i.method !== "SERIAL_LEGACY" ? `Arus ${METHODS[i.method]}` : "Arus");
+  setText("packCurrent", num(i.magnitude, 2));
+  setTag("currentMode", ...directionTag(i));
 
-  setText("packPower", num(d.pack.power, 1));
-  const powerOk = Number.isFinite(d.pack.power);
-  setTag("packPowerNote", powerOk ? "" : "Tidak valid", "crit",
-    powerOk ? "" : "Daya tidak terbaca: INA pack tidak valid atau CAN terputus.");
+  // Besaran ditampilkan tanpa tanda. Arahnya ada pada kartu arus.
+  const power = i.powerMagnitudeW ?? (Number.isFinite(d.pack.power) ? Math.abs(d.pack.power) : null);
+  setText("packPower", num(power, 1));
+  setTag("packPowerNote", power === null ? "Tidak valid" : "", "crit",
+    power === null ? "Daya memerlukan tegangan INA226 dan arus utama yang valid." : "");
 
   setText("maxTemp", num(d.temp.max, 1));
   const tempOk = d.cells.filter((c) => c.temperatureValid ?? Number.isFinite(c.temperature)).length;
@@ -114,11 +115,11 @@ export function renderOverview(d) {
       : `${d.cells.length - tempOk} sensor suhu tidak valid/tidak mengirim data; suhu maks hanya dari sensor yang valid.`);
 
   const inSession = Boolean(state.session?.active);
-  const soc = inSession ? d.pack.socIndicative : null;
-  setText("soc", Number.isFinite(soc) ? soc.toFixed(0) : "--");
-  const cap = state.config?.battery?.capacityAh;
-  setText("socHint", `Dihitung dari muatan (Ah) sesi terhadap kapasitas ${Number.isFinite(cap) ? `${cap} Ah` : "nominal"}, ` +
-    `dengan anggapan baterai 100% saat sesi dimulai. Bukan SoC dari BMS.${inSession ? "" : " Mulai sesi untuk menghitung."}`);
+  const soc = d.pack.socIndicative;
+  setText("soc", num(soc, 0));
+  const [socState, socClass, socText] = socView(d, inSession);
+  setTag("socNote", socState, socClass);
+  setText("socHint", socText);
   const ring = $("socRing");
   if (ring) {
     ring.style.setProperty("--p", Number.isFinite(soc) ? soc : 0);
@@ -134,6 +135,7 @@ export function renderOverview(d) {
   setText("cellRange", `${num(d.voltage.min, 3)} – ${num(d.voltage.max, 3)} V`);
   setText("cellSpreadDelta", `ΔV ${num(dvMv, 0)} mV`);
 
+  renderMeasures(d, inSession);
   renderCellCards($("cellCards"), d);
   renderBarKey();
   renderProtRow(d);
@@ -143,12 +145,48 @@ export function renderOverview(d) {
   for (const [key, chart] of Object.entries(sparks)) pushPoint(chart, t, [METRICS[key].pick(d)]);
 }
 
+/** SoC hanya dihitung bila titik awalnya diketahui. Kapasitas efektif belum diuji. */
+function socView(d, inSession) {
+  if (d.source !== "mqtt") return Number.isFinite(d.pack.socIndicative)
+    ? ["Dari BMS", "", "SoC dikirim oleh BMS."] : ["Tidak tersedia", "warn", "BMS tidak mengirim SoC."];
+  if (!inSession) return ["Tidak ada sesi", "", "Mulai sesi dan isi SoC awal agar SoC dapat diperkirakan dari muatan."];
+  const initial = state.session.metadata?.initialSocPct;
+  if (!Number.isFinite(initial)) return ["SoC awal kosong", "warn", "SoC awal tidak diisi saat sesi dimulai, sehingga SoC tidak dihitung."];
+  return ["Estimasi", "warn", `SoC awal ${num(initial, 0)}% dikurangi muatan bersih sesi terhadap kapasitas efektif ${
+    state.config?.battery?.effectiveCapacityAh} Ah. Bukan SoC dari JK BMS.`];
+}
+
+const QUALITY = { GOOD: ["Baik", "good"], DEGRADED: ["Menurun", "warn"], BAD: ["Buruk", "crit"] };
+
+function renderMeasures(d, inSession) {
+  const { pack: p, current: i = {}, load } = d;
+  const s = state.session;
+  const link = state.link ?? {};
+  const live = freshness().kind === "live";
+  const [quality, tone] = QUALITY[d.quality] ?? ["UNKNOWN", "neutral"];
+  const notes = d.warnings?.length ?? 0;
+  renderMetrics("ovMeasures", [
+    ["Tegangan JK BMS", num(p.cellSumBms, 2, " V"), Number.isFinite(p.deltaV) ? `selisih INA226 ${num(p.deltaV * 1000, 0)} mV` : "jumlah enam sel"],
+    ["INA226 mentah", num(i.rawNormalized, 3, " A"), "sebelum kompensasi R100"],
+    ["INA226 EST", num(i.compensatedNormalized, 3, " A"), i.calibration?.status ?? "tidak tersedia"],
+    ["JK BMS", num(i.bms, 3, " A"), Number.isFinite(i.deviationPct) ? `deviasi ${num(i.deviationPct, 2)}%` : "deviasi N/A"],
+    ["C-rate aktual", num(i.cRate, 3, " C"), `terhadap ${state.config?.battery?.effectiveCapacityAh ?? "--"} Ah efektif`],
+    ["Suhu rata-rata", num(d.temp.avg, 1, " °C"), `ΔT ${num(d.temp.delta, 1)} °C`],
+    ["Beban", inSession ? loadLabel(s.metadata) : "--", !inSession ? "diatur saat memulai sesi"
+      : load?.equivalentOhm ? `${num(load.equivalentOhm, 3)} Ω · teoritis ${num(load.theoreticalCurrentA, 2)} A` : ""],
+    ["Durasi sesi", inSession ? duration(s.elapsedSec) : "--", inSession ? s.id : "tidak ada sesi aktif"],
+    ["Kualitas data", quality, notes ? `${notes} catatan pada sampel ini` : "tanpa catatan", tone],
+    ["Komunikasi", ...(live ? ["Lancar", `${num(link.rateHz, 1)} Hz · hilang ${link.lostPackets ?? "--"}`, "good"]
+      : ["Tidak terkini", "nilai di layar adalah data terakhir", "warn"])]
+  ]);
+}
+
 /** Kartu sel ringkas (dipakai juga di halaman Sel dengan varian besar). */
 export function renderCellCards(container, d) {
   if (!container) return;
   const th = state.config?.thresholds;
   container.innerHTML = d.cells.map((c) => {
-    const lvl = cellLevel(c, th);
+    const lvl = cellLevel(c, th, state.config?.warning);
     const extra = c.index === d.voltage.maxCell ? " is-max" : c.index === d.voltage.minCell ? " is-min" : "";
     const tag = c.index === d.voltage.maxCell ? "Maks" : c.index === d.voltage.minCell ? "Min" : null;
     const badge = lvl.cls === "good" ? (tag ? `<span class="badge neutral">${tag}</span>` : "") : `<span class="badge ${lvl.cls}">${lvl.text}</span>`;
@@ -156,15 +194,21 @@ export function renderCellCards(container, d) {
       <div class="cell-top"><span>Sel ${c.index}</span>${badge}</div>
       <div class="cell-v"><strong>${num(c.voltage, 3)}</strong><small>V</small></div>
       <div class="cell-bar"><i style="width:${cellFill(c.voltage, th)}%"></i></div>
-      <div class="cell-meta">${cellTempMeta(c)}<span>${Number.isFinite(c.bmsVoltage) ? `BMS ${num(c.bmsVoltage, 3)}` : ""}</span></div>
+      <div class="cell-meta">${cellTempMeta(c)}${bmsMeta(c)}</div>
     </div>`;
   }).join("");
+}
+
+/** Pembanding dari BMS. Pada sumber MQTT tegangan sel sudah berasal dari BMS, jadi tidak diulang. */
+function bmsMeta(c) {
+  const differs = Number.isFinite(c.bmsVoltage) && !(Math.abs(c.bmsVoltage - c.voltage) < 0.0005);
+  return differs ? `<span>BMS ${num(c.bmsVoltage, 3)}</span>` : "";
 }
 
 /** Suhu di kartu sel; NTC yang tidak valid ditulis eksplisit, bukan dikosongkan. */
 function cellTempMeta(c) {
   if (Number.isFinite(c.temperature)) return `<span>${num(c.temperature, 1)} °C</span>`;
-  return `<span class="invalid" title="Sensor NTC sel ini tidak valid atau tidak mengirim data">Suhu tidak valid</span>`;
+  return `<span class="invalid" title="Suhu sel ini tidak dapat dipakai. Lihat halaman Termal.">TT0${c.index} ${(TEMP_STATUS[c.temperatureStatus]?.label ?? "tidak valid").toLowerCase()}</span>`;
 }
 
 /** Keterangan bar sel; diisi sekali setelah ambang dari config tersedia. */

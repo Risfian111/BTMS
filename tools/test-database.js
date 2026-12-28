@@ -40,7 +40,9 @@ const sample = (seq, extra = {}) => ({
     temperature: { max: 31, riseTotal: 1 }, voltage: { deltaMax: 0.02 }, eventCount: 1,
     metadata: { cRate: '0.4C' } }, []);
 
-  assert.deepEqual(db.getStats(), { file, telemetrySamples: 2, sessions: 1 });
+  const { freeBytes, ...stats } = db.getStats();
+  assert.deepEqual(stats, { file, telemetrySamples: 2, sessions: 1 });
+  assert.ok(freeBytes > 0);
   const [first] = db.listTelemetry(10, 'S01');
   assert.equal(first.telemetry.seq, 1);
   assert.equal(first.telemetry.pack.voltage, 20.1);
@@ -110,4 +112,4 @@ const sample = (seq, extra = {}) => ({
 }
 
 fs.rmSync(dir, { recursive: true, force: true });
-console.log('SQLite telemetry storage (skema v2 + migrasi v1): OK');
+console.log(`SQLite telemetry storage (skema v${SCHEMA_VERSION} + migrasi v1): OK`);

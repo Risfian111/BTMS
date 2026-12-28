@@ -3,6 +3,7 @@
 // jelas ditampilkan dan tidak ada unduhan maupun notifikasi sukses.
 
 import { toast } from "./ui.js";
+import { count } from "./format.js";
 
 function fileNameFrom(res, fallback) {
   const cd = res.headers.get("Content-Disposition") || "";
@@ -58,7 +59,7 @@ export async function downloadExport(url, button, { fallbackName = "ekspor", lab
     setTimeout(() => URL.revokeObjectURL(href), 1000);
     const rows = Number(res.headers.get("X-Export-Rows"));
     toast(Number.isFinite(rows) && res.headers.has("X-Export-Rows")
-      ? `${label}: ${rows.toLocaleString("id-ID")} baris · ${name}`
+      ? `${label}: ${count(rows)} baris · ${name}`
       : `${label}: ${name}`);
     return { ok: true, rows };
   } catch (err) {

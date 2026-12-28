@@ -1,0 +1,9 @@
+*.bat text eol=crlf
+*.woff2 binary
+*.gz binary
+*.xlsx binary
+
+# Rekaman penelitian dan data uji harus sama byte demi byte di setiap komputer.
+# Tanpa baris ini, Git di Windows mengubah akhir barisnya.
+data/** -text
+tests/fixtures/** -text

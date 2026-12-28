@@ -1,9 +1,9 @@
 // Halaman Database: ringkasan isi SQLite, grafik riwayat teragregasi,
 // dan tabel sampel berhalaman dengan panel detail per baris.
 
-import { num, shortDate, fullDateTime, dayMonth } from "../format.js";
+import { num, count, shortDate, fullDateTime, dayMonth } from "../format.js";
 import { makeChart, lineDataset, seriesColor, hourTick, timeTick } from "../charts/factory.js";
-import { $, setText, bindSeg, toast, escapeHtml } from "../ui.js";
+import { $, setText, bindSeg, toast, escapeHtml, METHODS, DIRECTIONS, TEMP_STATUS } from "../ui.js";
 import { downloadExport } from "../download.js";
 
 const METRICS = {
@@ -83,22 +83,36 @@ export function showDatabase() {
 
 async function refreshDatabase() {
   await loadOverview();
-  await Promise.all([loadHistory(), loadRows()]);
+  await Promise.all([loadHistory(), loadRows(), loadRejects()]);
+}
+
+/** Payload yang diterima broker tetapi tidak dipakai, dikelompokkan menurut alasannya. */
+async function loadRejects() {
+  let counts = null;
+  try { counts = (await getJson("/api/database/rejects?limit=1")).counts; } catch { /* ditulis di bawah */ }
+  const total = counts?.reduce((sum, r) => sum + r.count, 0);
+  setText("dbRejectNote", counts ? `${count(total)} tercatat` : "tidak dapat dibaca");
+  $("dbRejects").innerHTML = (counts ?? []).map((r) => `<tr><td><b>${escapeHtml(r.code)}</b></td>
+    <td class="wrap">${escapeHtml(r.description ?? "—")}</td><td class="num">${count(r.count)}</td></tr>`).join("") ||
+    '<tr><td colspan="3" class="empty">Tidak ada payload yang ditolak</td></tr>';
 }
 
 async function loadOverview() {
   try {
     const o = await getJson("/api/database/overview");
-    setText("dbCount", Number(o.count || 0).toLocaleString("id-ID"));
+    setText("dbCount", count(Number(o.count || 0)));
     setText("dbDevices", String(o.devices.length));
     const span = Date.parse(o.last) - Date.parse(o.first);
     setText("dbSpan", fmtSpan(span));
     setText("dbSpanDates", o.first ? `${shortDate(o.first)} – ${shortDate(o.last)}` : "");
     setText("dbSize", fmtBytes(o.sizeBytes));
+    const low = Number.isFinite(o.freeBytes) && o.freeBytes < 5 * 1024 ** 3;
+    setText("dbFree", Number.isFinite(o.freeBytes) ? `sisa disk ${fmtBytes(o.freeBytes)}${low ? ", hampir penuh" : ""}` : "");
+    $("dbFree").classList.toggle("invalid", low);
     const select = $("dbDevice");
     const current = view.device;
     select.innerHTML = `<option value="">Semua perangkat</option>` + o.devices.map((d) =>
-      `<option value="${escapeHtml(d.deviceId)}">${escapeHtml(d.deviceId)} (${d.count.toLocaleString("id-ID")})</option>`).join("");
+      `<option value="${escapeHtml(d.deviceId)}">${escapeHtml(d.deviceId)} (${count(d.count)})</option>`).join("");
     // Default ke perangkat dengan data terbaru agar grafik langsung bermakna.
     view.device = current || o.devices[0]?.deviceId || "";
     select.value = view.device;
@@ -109,7 +123,7 @@ async function loadOverview() {
     (o.sessions || []).forEach((t) => { if (!ids.has(t.sessionId)) ids.set(t.sessionId, 0); });
     const sessionSelect = $("dbSession");
     sessionSelect.innerHTML = `<option value="">Semua sesi</option>` + [...ids].map(([id, n]) =>
-      `<option value="${escapeHtml(id)}">${escapeHtml(id)}${n ? ` (${n.toLocaleString("id-ID")})` : ""}</option>`).join("");
+      `<option value="${escapeHtml(id)}">${escapeHtml(id)}${n ? ` (${count(n)})` : ""}</option>`).join("");
     sessionSelect.value = view.session;
     sessionSelect.disabled = ids.size === 0;
     sessionSelect.title = ids.size ? "Filter sesi" : "Belum ada sampel yang terikat sesi";
@@ -121,9 +135,13 @@ async function loadOverview() {
 async function loadHistory() {
   const q = new URLSearchParams({ range: view.range });
   if (view.device) q.set("device", view.device);
+  let legacy = 0;
   try {
-    history = (await getJson(`/api/database/history?${q}`)).points;
+    const result = await getJson(`/api/database/history?${q}`);
+    history = result.points;
+    legacy = result.legacySamples ?? 0;
   } catch { history = []; }
+  setText("dbLegacyNote", legacy ? `${count(legacy)} sampel pada rentang ini direkam versi lama. Arus dan dayanya memakai tanda asli INA226 tanpa kompensasi.` : "");
   drawHistory();
 }
 
@@ -189,9 +207,9 @@ function rowsUrl(offset, limit) {
 
 function renderRows() {
   const tbody = $("dbTable");
-  setText("dbTotal", `· ${view.total.toLocaleString("id-ID")}`);
+  setText("dbTotal", `· ${count(view.total)}`);
   if (!rows.length) {
-    tbody.innerHTML = `<tr><td colspan="8" class="empty">Tidak ada sampel</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="9" class="empty">Tidak ada sampel</td></tr>`;
   } else {
     tbody.innerHTML = rows.map((r, i) => {
       const t = r.telemetry;
@@ -201,6 +219,7 @@ function renderRows() {
         <td><span class="badge neutral">${escapeHtml(r.deviceId ?? "-")}</span></td>
         <td class="num">${num(t.pack?.voltage, 3)}</td>
         <td class="num">${num(t.pack?.current, 3)}</td>
+        <td>${METHODS[t.current?.method] ?? '<span class="muted">versi lama</span>'}</td>
         <td class="num">${num(t.pack?.power, 1)}</td>
         <td class="num">${num(Number.isFinite(t.voltage?.delta) ? t.voltage.delta * 1000 : null, 0)}</td>
         <td><div class="cells-inline">${(t.cells || []).map((c) => `<span>${num(c.voltage, 3)}</span>`).join("")}</div></td>
@@ -209,34 +228,44 @@ function renderRows() {
   }
   const from = view.total ? view.offset + 1 : 0;
   const to = Math.min(view.offset + view.limit, view.total);
-  setText("dbPageInfo", `${from.toLocaleString("id-ID")}–${to.toLocaleString("id-ID")} dari ${view.total.toLocaleString("id-ID")}`);
+  setText("dbPageInfo", `${count(from)}–${count(to)} dari ${count(view.total)}`);
   $("dbPrev").disabled = view.offset === 0;
   $("dbNext").disabled = to >= view.total;
 }
 
+const list = (pairs) => `<div class="kv">${pairs.map(([k, v]) => `<span>${escapeHtml(k)}</span><b>${escapeHtml(v ?? "--")}</b>`).join("")}</div>`;
+
+/** Rincian satu sampel. Baris versi lama tidak memiliki kanal arus terpisah. */
 function openDrawer(r) {
   if (!r) return;
   const t = r.telemetry;
+  const { pack: p = {}, current: i, energy: e, status = {} } = t;
   setText("drawerTitle", `Sampel #${r.id}`);
-  const kv = (pairs) => `<div class="kv">${pairs.map(([k, v]) => `<span>${k}</span><b>${v}</b>`).join("")}</div>`;
-  $("drawerBody").innerHTML =
-    kv([
-      ["Waktu", fullTime(r.receivedAt)],
-      ["Perangkat", escapeHtml(r.deviceId ?? "-")],
-      ["Urutan", `#${r.sequence}`],
-      ["Sesi", escapeHtml(r.sessionId ?? "-")],
-      ["Sumber", escapeHtml(t.source ?? "-")]
-    ]) +
-    `<h4>Pack</h4>` + kv([
-      ["Tegangan", `${num(t.pack?.voltage, 3)} V${t.pack?.voltageSource === "cell_sum" ? " (Σ sel, estimasi)" : ""}`],
-      ["Arus", `${num(t.pack?.current, 3)} A`],
-      ["Daya", `${num(t.pack?.power, 2)} W`],
-      ["SoC estimasi sesi", `${num(t.pack?.socIndicative, 0)} %`],
-      ["ΔV", `${num(Number.isFinite(t.voltage?.delta) ? t.voltage.delta * 1000 : null, 0)} mV`]
-    ]) +
-    `<h4>Sel</h4>` + kv((t.cells || []).map((c) => [`Sel ${c.index}`,
-      `${num(c.voltage, 3)} V${Number.isFinite(c.temperature) ? ` · ${num(c.temperature, 1)} °C` : ""}`])) +
-    `<h4>Status</h4>` + kv([["Keseluruhan", escapeHtml(t.status?.overall ?? "-")], ["alarm_bits (mentah, belum dipetakan)", escapeHtml(String(t.alarmBits ?? "-"))]]);
+  const cal = i?.calibration;
+  const sections = [
+    ["", [["Waktu", fullTime(r.receivedAt)], ["Perangkat", r.deviceId], ["Nomor urut", r.sequence], ["Sesi", r.sessionId],
+      ["Firmware", t.firmwareVersion ?? "UNKNOWN"], ["Kualitas", t.quality ?? "UNKNOWN"]]],
+    ["Pack", [["Tegangan INA226", num(p.voltageIna ?? (p.voltageSource === "cell_sum" ? null : p.voltage), 3, " V")],
+      ["Tegangan JK BMS", num(p.cellSumBms, 3, " V")], ["Daya", num(p.power, 2, " W")],
+      ["ΔV antar sel", num(Number.isFinite(t.voltage?.delta) ? t.voltage.delta * 1000 : null, 0, " mV")],
+      ["SoC", num(p.socIndicative, 0, " %")]]],
+    ["Arus", i?.method ? [["Kanal utama", METHODS[i.method] ?? i.method], ["Arah", DIRECTIONS[i.direction] ?? "UNKNOWN"],
+      ["INA226 mentah, tanda asli", num(i.raw, 4, " A")], ["INA226 EST, tanda asli", num(i.compensated, 4, " A")],
+      ["JK BMS, tanda asli", num(i.signedBms, 3, " A")], ["Tegangan shunt", num(p.shuntVoltageMv, 3, " mV")],
+      ["Deviasi EST terhadap JK", Number.isFinite(i.deviationPct) ? num(i.deviationPct, 2, "%") : "N/A"],
+      ["Kalibrasi", cal ? `${cal.version} · ${cal.status}` : "UNKNOWN"]]
+      : [["Arus mentah, tanda asli", num(p.current, 3, " A")], ["Kanal lain", "tidak direkam versi lama"]]],
+    ["Muatan dan energi sesi", e?.quality ? [["Muatan", num(p.ahSession, 4, " Ah")], ["Energi", num(p.whSession, 3, " Wh")],
+      ["Cakupan", num(e.quality.coveragePct, 1, "%")]] : null],
+    ["Sel", (t.cells || []).map((c) => [`Sel ${c.index}`, `${num(c.voltage, 3)} V · ${Number.isFinite(c.temperature) ? num(c.temperature, 2, " °C")
+      : `suhu ${(TEMP_STATUS[c.temperatureStatus]?.label ?? "tidak valid").toLowerCase()}`}`])],
+    ["Status", [["Proteksi", status.state ?? status.overall ?? "UNKNOWN"],
+      ["Alarm JK BMS", Number.isInteger(t.alarmBits) ? `0x${(t.alarmBits >>> 0).toString(16).toUpperCase().padStart(8, "0")}` : "tidak tersedia"]]]
+  ];
+  const notes = (t.warnings || []).map((w) => `<li>${escapeHtml(w.message ?? w.code)}</li>`).join("");
+  $("drawerBody").innerHTML = sections.filter(([, pairs]) => pairs)
+    .map(([title, pairs]) => (title ? `<h4>${title}</h4>` : "") + list(pairs)).join("") +
+    (notes ? `<h4>Catatan mutu</h4><ul class="note-list">${notes}</ul>` : "");
   $("drawer").hidden = false;
 }
 
